@@ -1,0 +1,60 @@
+name: Build VM Engine APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack source zip and commit source tree
+        run: |
+          if [ -f vm-engine-src.zip ]; then
+            unzip -o -q vm-engine-src.zip
+            rm vm-engine-src.zip
+            git config user.name "XyronixDev"
+            git config user.email "ocord182@gmail.com"
+            git add -A
+            git commit -m "VM Engine v1.0.0 source: Android 11 only, English, premium free, guest root [skip ci]" || true
+            git push || true
+          fi
+          ls -la
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK packages
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;28.2.13676358"
+      - name: Fetch engine libraries
+        run: python3 -I scripts/fetch_engines.py
+      - name: Build tawcroot and helper from Wayondroid source
+        run: |
+          mkdir -p build/src
+          curl -L -o build/wayondroid.tar.gz https://codeload.github.com/yoro1836/wayondroid/tar.gz/a45f80b
+          tar -xzf build/wayondroid.tar.gz -C build/src
+          bash scripts/build_tawcroot.sh build/src/wayondroid-a45f80b $ANDROID_HOME/ndk/28.2.13676358
+          bash scripts/build_helper.sh build/src/wayondroid-a45f80b $ANDROID_HOME
+          ls -la app/src/main/jniLibs/arm64-v8a
+      - name: CI signing key (re-signed locally with release key)
+        run: |
+          keytool -genkeypair -keystore /tmp/ci.jks -alias ci -keyalg RSA -keysize 2048 -validity 365 -storepass cipass123 -keypass cipass123 -dname "CN=VM Engine CI"
+          printf 'storeFile=/tmp/ci.jks\nstorePassword=cipass123\nkeyAlias=ci\nkeyPassword=cipass123\n' > ../vmengine-signing.properties
+      - name: Build release APK
+        run: |
+          curl -L -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          /tmp/gradle-8.11.1/bin/gradle assembleRelease --max-workers=2
+          ls -la app/build/outputs/apk/release/
+      - name: Publish APK to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          cp "$APK" VMEngine-Android11-v1.0.0-ci.apk
+          gh release delete v1.0.0 --yes --cleanup-tag || true
+          gh release create v1.0.0 VMEngine-Android11-v1.0.0-ci.apk --title "VM Engine v1.0.0 (test build)" --notes "Android 11 VM Engine test build. CI-signed; final APK is re-signed locally."
