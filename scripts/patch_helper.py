@@ -111,6 +111,60 @@ if tail not in s:
     raise SystemExit("prepare_rootfs end not found")
 s = s.replace(tail, "    if (!mkdirs_or_fail(l.run + \"/pulse\", error)) return false;\n    return nb_apply_overlay(l, error);\n}", 1)
 
+
+# ---- VM Engine fixes (phone-proven 2026-12-24, OnePlus DN2101 Android 13) ----
+# 1. The tawcroot loader is arm64-only: it cannot exec 32-bit guest binaries even when the
+#    host CPU supports AArch32. Android 11 then dies in early-init: init starts
+#    boringssl_self_test32 (reboot_on_failure), execv fails "Exec format error", init shuts
+#    the guest down (exit 139). So the guest is ALWAYS presented as 64-bit only:
+#    abilist32 emptied, zygote64, 32-bit-only services dropped, own audio HAL.
+old = "    const bool own_audio_hal = !o.host_has_32bit && is_regular_file(hal_service) &&"
+assert s.count(old) == 1
+s = s.replace(old, "    const bool own_audio_hal = is_regular_file(hal_service) &&", 1)
+old = "    if (!o.host_has_32bit) {"
+assert s.count(old) == 1
+s = s.replace(old, "    if (true) {  // VM Engine: guest is always 64-bit only (see patch_helper.py)", 1)
+
+# 2. Belt and braces: strip every boringssl_self_test32 trigger/service from the guest rc
+#    files, so init can never start the 32-bit self test even if abilist32 survives.
+#    The 64-bit self test stays. Runs inside nb_apply_overlay (every boot).
+old = "    const std::string shared_rc = init_dir + \"/nestbox-shared.rc\";"
+assert s.count(old) == 1
+fix = r'''    for (const char* rc_path : {"/vendor/etc/init/boringssl_self_test.rc",
+                                "/system/etc/init/boringssl_self_test.rc"}) {
+        const std::string full = R + rc_path;
+        const auto text = read_file(full);
+        if (!text || text->find("boringssl_self_test32") == std::string::npos) continue;
+        std::string out;
+        bool skipping = false;
+        size_t at = 0;
+        while (at < text->size()) {
+            size_t nl = text->find('\n', at);
+            std::string ln = text->substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+            at = nl == std::string::npos ? text->size() : nl + 1;
+            const bool indented = !ln.empty() && (ln[0] == ' ' || ln[0] == '\t');
+            if (!indented) skipping = ln.find("boringssl_self_test32") != std::string::npos;
+            if (skipping) continue;
+            out += ln + "\n";
+        }
+        if (!write_mode(full, out, 0644, error)) return false;
+    }
+'''
+s = s.replace(old, fix + old, 1)
+
+# 3. Android 11 vendor has no ANGLE (mesa/swiftshader only, verified in the image):
+#    ro.hardware.egl=angle makes SurfaceFlinger/zygote fail to load EGL. Use mesa
+#    when libEGL_angle.so is absent.
+old = '           "ro.hardware.egl=angle\\n" +'
+assert s.count(old) == 1, "egl line not found"
+s = s.replace(old, '           std::string("ro.hardware.egl=") + (has_angle ? "angle" : "mesa") + "\\n" +', 1)
+old = "std::string waydroid_prop(int dpi, bool gpu) {"
+assert s.count(old) == 1
+s = s.replace(old, "std::string waydroid_prop(int dpi, bool gpu, bool has_angle) {", 1)
+old = "waydroid_prop(o.dpi, o.gpu)"
+assert s.count(old) == 1
+s = s.replace(old, 'waydroid_prop(o.dpi, o.gpu, is_regular_file(R + "/vendor/lib64/egl/libEGL_angle.so"))', 1)
+
 open(path, "w", encoding="utf-8").write(s)
 print("patched", path)
 

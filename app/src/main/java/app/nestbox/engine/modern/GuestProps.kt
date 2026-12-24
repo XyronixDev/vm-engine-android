@@ -47,10 +47,15 @@ object GuestProps {
      * Settings > Apps can enable them again), and one compile pass so apps stop starting
      * interpreted. The compile job runs in the background for a few minutes.
      */
-    const val TUNED_VERSION = "1"
+    const val TUNED_VERSION = "2"
     val FIRST_BOOT_SHELL: String = (
-        listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
-            .map { "settings put global $it 0.5" } +
+        // Software rendering: window/transition animations off (less to draw, feels
+        // instant), in-app animator at half speed.
+        listOf(
+            "settings put global window_animation_scale 0",
+            "settings put global transition_animation_scale 0",
+            "settings put global animator_duration_scale 0.5",
+        ) +
             listOf(
                 "org.lineageos.updater", "org.lineageos.recorder", "org.lineageos.etar", "org.lineageos.eleven",
                 "org.lineageos.aperture", "com.android.egg", "com.android.traceur", "com.android.dreams.basic",

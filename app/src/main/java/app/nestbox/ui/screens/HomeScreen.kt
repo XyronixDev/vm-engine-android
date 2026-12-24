@@ -121,7 +121,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("Android 11.0.0", style = ui(Nb.T16, 600))
-                        Text("v20250628 / 1.02 GB / arm64/32", style = mono(Nb.T11_5))
+                        Text("v20250628 / 1.02 GB / arm64", style = mono(Nb.T11_5))
                         Text("64-bit Android 11 · Root (su) · Google Play · Free", style = ui(Nb.T12, 400, Nb.Green))
                     }
                     Box(
@@ -184,7 +184,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row {
-                        Text("Memory used by machines", style = ui(Nb.T12, 400, Nb.Text3), modifier = Modifier.weight(1f))
+                        Text("Memory used by machine", style = ui(Nb.T12, 400, Nb.Text3), modifier = Modifier.weight(1f))
                         Text(String.format(Locale.US, "%.1f GB / %d GB", ramUsed, total), style = mono(Nb.T12, 400, Nb.Text))
                     }
                     Bar((ramUsed / total).toFloat(), Nb.Surface3, Nb.Accent, 6.dp, 3.dp)
@@ -209,9 +209,9 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                     }
                 }
             }
-            // Machine cards
+            // The one machine card (extras from older builds are not listed)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                vms.forEach { v ->
+                vms.take(1).forEach { v ->
                     val st = vm.status(v)
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(Nb.R24)).background(Nb.Surface)
@@ -258,7 +258,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                 }
             }
         }
-        // Bottom bar: Start System (green) + New machine
+        // Bottom bar: Start System only — one machine, no "New machine" flow.
         Row(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -276,19 +276,6 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
             ) {
                 NbIcon(NbIcons.Play, 24.dp, Color.White)
                 Text("Start System", style = ui(Nb.T16, 600, Color.White))
-            }
-            Row(
-                Modifier.height(56.dp).clip(RoundedCornerShape(Nb.R24)).background(Nb.Surface3)
-                    .clickable {
-                        vm.resetWizard()
-                        nav.navigate(Routes.Wizard)
-                    }
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                NbIcon(NbIcons.Add, 22.dp, Nb.Text)
-                Text("New", style = ui(Nb.T15, 600, Nb.Text))
             }
         }
     }

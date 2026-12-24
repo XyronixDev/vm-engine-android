@@ -70,7 +70,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
                 NbIcons.Balance, "Default preset",
                 Catalog.presets.map { Option(it.id, it.name, it.sub) }, { it.defaultPreset }, { a, k -> a.copy(defaultPreset = k) },
             ),
-            Item.Switch(NbIcons.Screen, "Keep screen on", "Stop the phone from sleeping while a machine is on screen", { it.keepScreenOn }) { it.copy(keepScreenOn = !it.keepScreenOn) },
+            Item.Switch(NbIcons.Screen, "Keep screen on", "Stop the phone from sleeping while the machine is on screen", { it.keepScreenOn }) { it.copy(keepScreenOn = !it.keepScreenOn) },
         ),
         "Display" to listOf(
             Item.Choice(
@@ -86,15 +86,10 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
             Item.Switch(NbIcons.Phone, "Avoid camera cutout", "Keep the guest screen below the camera hole", { it.avoidCutout }) { it.copy(avoidCutout = !it.avoidCutout) },
         ),
         "Engine" to listOf(
-            Item.Switch(
-                NbIcons.Speed, "GPU acceleration",
-                "Render machines on the phone's GPU. Software rendering crashes on this chip. Applies on next start",
-                { it.gpuAcceleration },
-            ) { it.copy(gpuAcceleration = !it.gpuAcceleration) },
-            Item.Switch(NbIcons.Internet, "Guest internet access", "Give machines a private network behind the phone's connection", { it.guestInternet }) { it.copy(guestInternet = !it.guestInternet) },
+            Item.Switch(NbIcons.Internet, "Guest internet access", "Give the machine a private network behind the phone's connection", { it.guestInternet }) { it.copy(guestInternet = !it.guestInternet) },
             Item.Switch(
                 NbIcons.Memory, "Low memory mode",
-                "Android Go settings, smaller app heaps and fewer cached apps in Modern machines. " +
+                Android Go settings, smaller app heaps and fewer cached apps in the machine. " +
                     (if (s.lowMemoryAuto) "Automatic: ${if (s.lowMemory) "on" else "off"} for ${vm.host.ramGb} GB of RAM. " else "") +
                     "Applies from the next start",
                 { it.lowMemory },
@@ -138,7 +133,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
                 }
                 if (title == "Display") {
                     Text(
-                        "Screen fit applies the next time a machine starts.",
+                        "Screen fit applies the next time the machine starts.",
                         style = ui(Nb.T12, 400, Nb.Text3), modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }

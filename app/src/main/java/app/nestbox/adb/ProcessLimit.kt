@@ -26,10 +26,9 @@ sealed interface PairState {
  * phone's own Wireless debugging (like LADB, no PC) and runs the command itself.
  */
 object ProcessLimit {
-    /** Also puts [pkg] in Android's Performance game mode (Android 12+), which only the shell may set. */
+    /** Lifts the phantom-process limit only. VM Engine is a normal app, never a game. */
     fun command(pkg: String) =
-        "cmd game mode performance $pkg >/dev/null 2>&1; " +
-            "settings put global settings_enable_monitor_phantom_procs false; " +
+        "settings put global settings_enable_monitor_phantom_procs false; " +
             "device_config put activity_manager max_phantom_processes 2147483647; " +
             "settings get global settings_enable_monitor_phantom_procs"
 

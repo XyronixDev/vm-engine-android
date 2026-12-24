@@ -28,14 +28,12 @@ import app.nestbox.ui.screens.RunScreen
 import app.nestbox.ui.screens.SettingsScreen
 import app.nestbox.ui.screens.SetupScreen
 import app.nestbox.ui.screens.TransferScreen
-import app.nestbox.ui.screens.WizardScreen
 import app.nestbox.ui.theme.Nb
 
 object Routes {
     const val Setup = "setup"
     const val Home = "home"
     const val Settings = "settings"
-    const val Wizard = "wizard"
     fun detail(id: String) = "detail/$id"
     fun transfer(id: String) = "transfer/$id"
     fun run(id: String) = "run/$id"
@@ -75,7 +73,6 @@ fun NestboxRoot(vm: AppViewModel = viewModel()) {
             composable(Routes.Setup) { SetupScreen(vm, nav) }
             composable(Routes.Home) { HomeScreen(vm, nav) }
             composable(Routes.Settings) { SettingsScreen(vm, nav) }
-            composable(Routes.Wizard) { WizardScreen(vm, nav) }
             composable("detail/{id}") { DetailScreen(vm, nav, it.arguments?.getString("id").orEmpty()) }
             composable("transfer/{id}") { TransferScreen(vm, nav, it.arguments?.getString("id").orEmpty()) }
             composable("run/{id}") { RunScreen(vm, nav, it.arguments?.getString("id").orEmpty()) }

@@ -28,7 +28,7 @@ object Catalog {
     data class Region(val code: String, val carrier: String, val mcc: String, val tz: String, val locale: String)
 
     val modes = listOf(
-        Mode(MODERN, "Modern", "Wayondroid engine · Android 11 · several machines at once"),
+        Mode(MODERN, "Modern", "Wayondroid engine · Android 11 · one machine"),
     )
 
     // Verified 2026-12-24 from Waydroid OTA JSON (ota.waydro.id) + SourceForge listing:
@@ -53,14 +53,18 @@ object Catalog {
 
     private const val WAYDROID = "https://sourceforge.net/projects/waydroid/files/images"
 
+    // Android 11 guest renders in software (mesa, no ANGLE), so the default "balanced"
+    // preset is tuned for smoothness, not headline fps: 6 cores feed the software
+    // renderer, a steady 30 fps target avoids the jank of missing a 60 fps deadline,
+    // and existing machines (preset id "balanced") pick this up automatically.
     val presets = listOf(
         Preset("battery", "Battery", 2, 2, 30, "2 cores · 2 GB cap · 30 fps · pauses when hidden"),
-        Preset("balanced", "Balanced", 4, 3, 60, "4 cores · 3 GB cap · 60 fps"),
-        Preset("perf", "Performance", 6, 4, 90, "6 cores · 4 GB cap · 90 fps · runs warmer"),
-        Preset("max", "Max", 8, 6, 120, "8 cores · 6 GB cap · up to 120 fps · for 12 GB+ phones, runs hot"),
+        Preset("balanced", "Smooth", 6, 4, 30, "6 cores · 4 GB cap · 30 fps · smoothest on software rendering"),
+        Preset("perf", "Performance", 6, 4, 60, "6 cores · 4 GB cap · 60 fps · may stutter in software rendering"),
+        Preset("max", "Max", 8, 6, 90, "8 cores · 6 GB cap · up to 90 fps · runs hot"),
     )
 
-    val resolutions = listOf("720×1600", "900×2000", "1080×2400")
+    val resolutions = listOf("540×1200", "720×1600", "900×2000", "1080×2400")
 
     val places = listOf(
         Place("Real location", "device GPS", null, null),

@@ -68,7 +68,11 @@ class ModernEngine(
 
     private fun line(text: String, pct: Float) {
         synchronized(log) {
-            log += text
+            // Progress spam (Unpacking/Downloading ... MB) updates one line, not a hundred.
+            val progress = text.startsWith("Unpacking ") || text.startsWith("Downloading ")
+            if (progress && log.lastOrNull()?.let { it.startsWith("Unpacking ") || it.startsWith("Downloading ") } == true) {
+                log[log.lastIndex] = text
+            } else log += text
             while (log.size > 200) log.removeAt(0)
         }
         state.value = VmState.Booting(pct, text, synchronized(log) { log.toList() })
@@ -202,7 +206,7 @@ class ModernEngine(
             val (w, h) = vm.res.split('×', 'x').map { it.trim().toInt() }.let { it[0] to it[1] }
             val dm = context.resources.displayMetrics
             val dpi = (dm.densityDpi * w / dm.widthPixels.coerceAtLeast(1)).coerceIn(160, 640)
-            line("[vmengine] boot ${w}x$h @ ${p.fps} · ${if (settings.gpuAcceleration) "GPU (gfxstream)" else "software rendering"}", 0.45f)
+            line("[vmengine] boot ${w}x$h @ ${p.fps} · software rendering (mesa)", 0.45f)
             // The rootfs only exists after the first boot extracts it, so this applies from the second boot.
             // NestBox's engine build applies these on every start, from the first boot.
             val rom = Catalog.rom(vm.romId)

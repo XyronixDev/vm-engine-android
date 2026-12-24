@@ -35,10 +35,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:appCategory="game"
         android:theme="@style/Theme.Nestbox">
-        <!-- A game to HyperOS and Android's game service, so Game Turbo and Performance mode apply -->
-        <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

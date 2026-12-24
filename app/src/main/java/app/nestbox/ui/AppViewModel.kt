@@ -51,22 +51,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class WizardDraft(
-    val engine: String = Catalog.MODERN,
-    val rom: String = "a11gapps",
-    /** content:// URI and display name of an imported ROM file. */
-    val importUri: String? = null,
-    val importName: String? = null,
-    val name: String,
-    val preset: String,
-    val res: String = "720×1600",
-    val root: Boolean = true,
-    val xposed: Boolean = false,
-    /** The Android 11 system has Google built in; off disables it in the guest after boot. */
-    val gms: Boolean = true,
-    val keepAlive: Boolean = true,
-    val shared: Boolean = true,
-)
 
 sealed interface UiEvent {
     data object AskNotifications : UiEvent
@@ -108,11 +92,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _hostTemp = MutableStateFlow(host.tempC())
     val hostTemp: StateFlow<Int> = _hostTemp.asStateFlow()
-
-    // Wizard
-    private val _draft = MutableStateFlow(newDraft())
-    val draft: StateFlow<WizardDraft> = _draft.asStateFlow()
-    val wizardStep = MutableStateFlow(0)
 
     // Spoof editor
     val spoofDraft = MutableStateFlow(SpoofProfile())
@@ -307,7 +286,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 engine.start(vm, null)
                 if (wasKilled) showToast("Resumed from last saved state")
             } catch (_: NoFreeSlotException) {
-                showToast("Stop a machine first · ${VmService.SLOTS} can run at once")
+                showToast("Machine is already starting")
             }
         }
     }
@@ -377,39 +356,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val cm = app.getSystemService(ClipboardManager::class.java)
         cm.setPrimaryClip(ClipData.newPlainText("adb", "adb connect 127.0.0.1:5556"))
         showToast("adb connect 127.0.0.1:5556 copied")
-    }
-
-    // ---- Wizard
-    private fun newDraft() = WizardDraft(name = "Machine " + (repo.vms.value.size + 1), preset = app.settings.settings.value.defaultPreset)
-
-    fun setDraftImport(uri: Uri) {
-        runCatching { app.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        val name = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-        _draft.update { it.copy(importUri = uri.toString(), importName = name ?: "chosen file") }
-    }
-
-    fun resetWizard() {
-        _draft.value = newDraft()
-        wizardStep.value = 0
-    }
-
-    fun editDraft(change: (WizardDraft) -> WizardDraft) = _draft.update(change)
-
-    /** Creates the machine and starts it. Returns the new id. */
-    fun createFromDraft(): String {
-        val d = _draft.value
-        val vm = VmConfig(
-            id = repo.newId(), name = d.name.ifBlank { "Machine" }, engine = d.engine, romId = d.rom,
-            importUri = d.importUri, preset = d.preset, res = d.res,
-            root = d.root, xposed = d.xposed,
-            // A system without Google (Android 16 Lite) has nothing to switch.
-            gms = d.gms && (Catalog.rom(d.rom).gms || Catalog.rom(d.rom).source == Catalog.Source.Import), keepAlive = d.keepAlive, shared = d.shared,
-        )
-        repo.add(vm)
-        start(vm.id)
-        return vm.id
     }
 
     // ---- Spoof

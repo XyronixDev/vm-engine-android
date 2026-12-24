@@ -54,11 +54,23 @@ class VmRepository(private val context: Context) {
             gone.forEach { app.nestbox.engine.MachineFiles.delete(context, it.id) }
             removeClassicLeftovers()
         }
-        if (list.isNotEmpty() || prefs.getBoolean("seeded", false)) return list
+        if (list.isNotEmpty() || prefs.getBoolean("seeded", false)) return primaryOnly(list)
         // Only the demo engine (emulators, non-arm64) gets the design's sample machines, so every state can be tried.
         if (app.nestbox.host.HostInfo.realEngines) return list
         prefs.edit().putBoolean("seeded", true).apply()
         return demo().onEach(::write)
+    }
+
+    /**
+     * VM Engine has exactly ONE machine. If older builds created extras (e.g. "Machine 2"),
+     * only the primary is exposed to the UI/engine; the extras' files are left untouched
+     * on disk (never deleted here), they are simply not listed or started.
+     * Primary = the auto-created "Android 11" machine if present, else the first config.
+     */
+    private fun primaryOnly(list: List<VmConfig>): List<VmConfig> {
+        if (list.size <= 1) return list
+        val primary = list.firstOrNull { it.name == "Android 11" } ?: list.first()
+        return listOf(primary)
     }
 
     /** Twoyi's fixed rootfs path, its loader link and boot log, from the Classic mode. */
@@ -84,10 +96,5 @@ class VmRepository(private val context: Context) {
                 Snapshot("Before module update", "Oct 27 · 09:40", "2.2 GB"),
             ),
         ),
-        VmConfig(
-            "vm2", "Game AFK", Catalog.MODERN, "a11gapps", preset = "perf", res = "720×1600", root = false, xposed = false, gms = true, keepAlive = true,
-            lastStatus = VmStatus.Killed, lastSeenMs = System.currentTimeMillis() - 2 * 60_000,
-        ),
-        VmConfig("vm3", "Clean test", Catalog.MODERN, "a11gapps", preset = "battery", res = "720×1600", root = false, xposed = false, gms = true, keepAlive = false),
     )
 }
