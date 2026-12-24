@@ -1,0 +1,22 @@
+{
+  "about": "VM Engine ships exactly one system: Android 11.0.0 (LineageOS 18.1 GAPPS Waydroid image, build 20250628). Verified 2026-12-24 via ota.waydro.id + SourceForge.",
+  "roms": [
+    {
+      "id": "a11gapps",
+      "engine": "modern",
+      "name": "Android 11.0.0",
+      "sdk": 30,
+      "kind": "waydroid-zips",
+      "system": {
+        "url": "https://sourceforge.net/projects/waydroid/files/images/system/lineage/waydroid_arm64/lineage-18.1-20250628-GAPPS-waydroid_arm64-system.zip/download",
+        "bytes": 884683409,
+        "sha256": "7bd5894ffe8a0c20fe6cfdf139d2b0da9ee462ece2b92ede58d67a31725bdc83"
+      },
+      "vendor": {
+        "url": "https://sourceforge.net/projects/waydroid/files/images/vendor/waydroid_arm64/lineage-18.1-20250628-MAINLINE-waydroid_arm64-vendor.zip/download",
+        "bytes": 133661506,
+        "sha256": "e3b81b0c7f86d316350081a5d43622dd5dc2f9e028f10a715422133853ba886c"
+      }
+    }
+  ]
+}

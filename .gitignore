@@ -1,0 +1,7 @@
+build/
+app/build/
+.gradle/
+local.properties
+app/src/main/jniLibs/
+app/src/main/res/font/
+*.apk
