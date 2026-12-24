@@ -219,6 +219,33 @@ fix = r"""    {
         fprintf(stderr, "%s", status.c_str());
         write_file(l.instance + "/nb64-status.txt", status);
     }
+    {
+        // mdnsd aborts in this guest: tawcroot hands it fds >= FD_SETSIZE and
+        // FORTIFY FD_SET kills it (phone tombstone 2026-12-25, fd 1071). It is
+        // not fatal to boot, but a crash-looping service is noise and load, and
+        // mDNS discovery is not needed inside the VM. Drop its service block.
+        for (const char* rc_path : {"/system/etc/init/mdnsd.rc",
+                                    "/system/etc/init/netd.rc",
+                                    "/system/etc/init/hw/init.rc"}) {
+            const std::string full = R + rc_path;
+            const auto text = read_file(full);
+            if (!text || text->find("service mdnsd") == std::string::npos) continue;
+            std::string out;
+            bool skipping = false;
+            size_t at = 0;
+            while (at < text->size()) {
+                size_t nl = text->find('\n', at);
+                std::string ln = text->substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+                at = nl == std::string::npos ? text->size() : nl + 1;
+                const bool indented = !ln.empty() && (ln[0] == ' ' || ln[0] == '\t');
+                if (!indented) skipping = ln.rfind("service mdnsd", 0) == 0;
+                if (skipping) continue;
+                out += ln + "\n";
+            }
+            if (!write_mode(full, out, 0644, error)) return false;
+            fprintf(stderr, "[vmengine] mdnsd service disabled (%s)\n", rc_path);
+        }
+    }
 """
 s = s.replace(old, fix + old, 1)
 

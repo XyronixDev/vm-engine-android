@@ -60,6 +60,8 @@ class ModernEngine(
     private var viewH = 0
     private var watchdog: Job? = null
     private var usedGpu = false
+    private var gpuRetried = false
+    private var attempt = 0
     private val gpuPrefs by lazy { context.getSharedPreferences("engine", Context.MODE_PRIVATE) }
     /** When the running machine was started (measurement builds report its run time). */
     private var startedAt = 0L
@@ -180,17 +182,25 @@ class ModernEngine(
         }
     }
 
-    override suspend fun start(vm: VmConfig, surface: Surface?) {
+    override suspend fun start(vm: VmConfig, surface: Surface?) = startAttempt(vm, surface, retry = false)
+
+    private suspend fun startAttempt(vm: VmConfig, surface: Surface?, retry: Boolean) {
+        // A second Start while booting must not clear the log or spawn a rival helper.
+        if (!retry && (state.value is VmState.Booting || state.value is VmState.Running) && this.vm?.id == vm.id) return
+        val myAttempt = ++attempt
+        if (!retry) gpuRetried = false
         this.vm = vm
         if (surface != null) this.surface = surface
-        synchronized(log) { log.clear() }
-        line("[vmengine] Modern engine · Wayondroid · ${vm.name}", 0f)
+        if (!retry) synchronized(log) { log.clear() }
+        line("[vmengine] Modern engine · Wayondroid · ${vm.name}" + if (retry) " (software rendering retry)" else "", 0f)
         try {
             prepare(vm) { p, t -> line(t, p * 0.4f) }
             line("[vmengine] starting rootless engine", 0.42f)
             val link = HelperLink(scope, listOf(nativeLib("libvine_helper.so"), "--rootless", "--base", base.path))
             helper = link
-            scope.launch { link.events.collect(::onEvent) }
+            // Events from a previous attempt's helper must never kill this attempt:
+            // v1.1.0's GPU retry died exactly that way (stale helper_exit, exit 0).
+            scope.launch { link.events.collect { e -> if (helper === link && attempt == myAttempt) onEvent(e) } }
             link.connect()
             val p = Catalog.preset(vm.preset).let { pr ->
                 // A preset never asks for more than the phone has.
@@ -222,7 +232,7 @@ class ModernEngine(
             if (vm.root) line("[vmengine] root on (su)", 0.46f)
             if (vm.shared) line("[vmengine] shared folder: /sdcard/VMEngine ↔ /sdcard/Host", 0.46f)
             if (settings.lowMemory) line("[vmengine] low memory mode on", 0.46f)
-            val gpuFailed = gpuPrefs.getInt(GPU_FAILED, 0) == versionCode()
+            val gpuFailed = gpuPrefs.getBoolean(GPU_FAILED, false)
             val gpu = settings.gpuAcceleration && rom.sdk >= 33 && !gpuFailed
             if (settings.gpuAcceleration && rom.sdk < 33) line("[vmengine] Android ${GuestProps.release(rom.sdk)} has no ANGLE: software rendering", 0.46f)
             else if (settings.gpuAcceleration && gpuFailed) line("[vmengine] this phone's GPU driver failed before: software rendering", 0.46f)
@@ -261,14 +271,19 @@ class ModernEngine(
                     }
                     "error" -> scope.launch {
                         val msg = e.fields.getOrNull(2).orEmpty().ifBlank { "The machine stopped unexpectedly" }
-                        if (msg.startsWith("The GPU server exited") && usedGpu && state.value is VmState.Booting) gpuFallback(msg)
+                        if (usedGpu && !gpuRetried && state.value is VmState.Booting) gpuFallback(msg)
                         else fail(msg)
                     }
                     "stopped" -> if (state.value !is VmState.Failed) state.value = VmState.Stopped
                 }
             }
             "helper_exit" -> if (state.value is VmState.Booting || state.value is VmState.Running) {
-                scope.launch { fail(e.fields.firstOrNull().orEmpty()) }
+                val msg = e.fields.firstOrNull().orEmpty()
+                scope.launch {
+                    // Exit 0 before boot completes is still a failed GPU attempt, not success.
+                    if (usedGpu && !gpuRetried && state.value is VmState.Booting) gpuFallback(msg)
+                    else fail(msg)
+                }
             }
         }
     }
@@ -443,7 +458,6 @@ class ModernEngine(
         var lastSize = -1L
         var lastChange = started
         while (scope.isActive && state.value is VmState.Booting) {
-            delay(2000)
             if (!nb64Shown) {
                 val nb64 = runCatching { File(guestDir(vm.id), "nb64-status.txt").readText().trim() }.getOrNull()
                 if (!nb64.isNullOrBlank()) {
@@ -451,6 +465,7 @@ class ModernEngine(
                     line(nb64.take(200), 0.47f)
                 }
             }
+            delay(2000)
             val size = kmsg.length()
             if (size != lastSize) {
                 lastSize = size
@@ -469,7 +484,7 @@ class ModernEngine(
             // Mali: the GPU buffers it shares are read-only, so the guest's ANGLE can't allocate and
             // SurfaceFlinger crash-loops while the GPU server stays up (issue #4). Same cure.
             val sfCrashes = lines.count { "Service 'surfaceflinger'" in it && "received signal" in it }
-            if (usedGpu && (sfCrashes >= 3 || zygoteStarts >= 8)) {
+            if (usedGpu && !gpuRetried && (sfCrashes >= 3 || zygoteStarts >= 8)) {
                 // A new job: gpuFallback cancels this watchdog.
                 scope.launch { gpuFallback("SurfaceFlinger keeps crashing with GPU acceleration") }
                 return
@@ -486,19 +501,42 @@ class ModernEngine(
      */
     private suspend fun gpuFallback(message: String) {
         val v = vm ?: return fail(message)
-        gpuPrefs.edit().putInt(GPU_FAILED, versionCode()).apply()
-        line("[vmengine] $message: retrying with software rendering", 0.44f)
+        if (gpuRetried) return fail(message)
+        gpuRetried = true
+        // Remembered on this device, not per app version: a Vulkan loader that
+        // lacks vkCreateInstance will not grow one on update.
+        gpuPrefs.edit().putBoolean(GPU_FAILED, true).apply()
+        line("[vmengine] GPU failed, retrying with software rendering", 0.44f)
+        line("[vmengine] GPU failure was: $message", 0.44f)
         watchdog?.cancel()
         closeDisplay()
-        helper?.let {
+        // Preserve attempt-1 logs before the retry truncates them (prepare/init/
+        // binderd/kmsg are reopened empty by the next boot).
+        preserveAttemptLogs(v)
+        val old = helper
+        helper = null
+        attempt++ // invalidate every event the old helper may still emit
+        old?.let {
             runCatching { it.request("stop", v.id, timeoutMs = 30_000) }
             runCatching { it.request("quit", timeoutMs = 8_000) }
             it.destroy()
         }
-        helper = null
-        // The GPU attempt's crash lines must not count against the new boot.
         runCatching { File(guestDir(v.id), "rootless/rootfs/dev/kmsg").takeIf { it.isFile }?.writeText("") }
-        start(v, null)
+        startAttempt(v, null, retry = true)
+    }
+
+    private fun preserveAttemptLogs(v: VmConfig) {
+        runCatching {
+            val guest = guestDir(v.id)
+            val dst = File(guest, "attempt1-logs").apply { deleteRecursively(); mkdirs() }
+            File(guest, "rootless/logs").listFiles()?.forEach { f ->
+                if (f.isFile) f.copyTo(File(dst, f.name), overwrite = true)
+            }
+            File(guest, "rootless/rootfs/dev/kmsg").takeIf { it.isFile }
+                ?.copyTo(File(dst, "kmsg.txt"), overwrite = true)
+            File(guest, "nb64-status.txt").takeIf { it.isFile }
+                ?.copyTo(File(dst, "nb64-status.txt"), overwrite = true)
+        }
     }
 
     private fun versionCode() = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode.toInt()
@@ -506,6 +544,10 @@ class ModernEngine(
     private suspend fun fail(message: String) {
         if (state.value is VmState.Failed) return
         val v = vm
+        if (v != null) {
+            val nb64 = runCatching { File(guestDir(v.id), "nb64-status.txt").readText().trim() }.getOrNull()
+            line(nb64?.take(200) ?: "[vmengine] 64-bit status missing: prepare did not reach the overlay step", 1f)
+        }
         line("[vmengine] $message", 1f)
         var dir: String? = null
         if (v != null && settings.saveBootLogs) {
@@ -536,11 +578,16 @@ class ModernEngine(
                 ?.let { texts["guest-logcat.txt"] = it.payload }
             texts["engine-stderr.txt"] = h.stderrTail()
         }
+        val kmsgFile = File(guest, "rootless/rootfs/dev/kmsg")
+        if (!kmsgFile.isFile || kmsgFile.length() == 0L) {
+            texts["kmsg-note.txt"] = "kmsg empty at collect time (truncated by a retry prepare, or guest init wrote nothing). See engine-logs-attempt1/kmsg.txt for the GPU attempt."
+        }
         texts["nestbox-boot.txt"] = synchronized(log) { log.joinToString("\n") }
         return BootLogs.save(
             context, v.name, texts,
             mapOf(
                 "engine-logs" to File(guest, "rootless/logs"),
+                "engine-logs-attempt1" to File(guest, "attempt1-logs"),
                 "kmsg.txt" to File(guest, "rootless/rootfs/dev/kmsg"),
                 "tombstones" to File(guest, "rootless/data/tombstones"),
                 "anr" to File(guest, "rootless/data/anr"),
@@ -657,7 +704,7 @@ class ModernEngine(
     private fun nativeLib(name: String) = File(context.applicationInfo.nativeLibraryDir, name).path
 
     companion object {
-        private const val GPU_FAILED = "gpu_failed_version"
+        private const val GPU_FAILED = "gpu_failed_device"
         val KEYS = intArrayOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_APP_SWITCH)
         private val GMS_PACKAGES = listOf("com.google.android.gms", "com.google.android.gsf", "com.android.vending")
     }

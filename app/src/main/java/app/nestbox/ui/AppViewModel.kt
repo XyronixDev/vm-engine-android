@@ -510,12 +510,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun startSystem(): String {
         val existing = repo.vms.value.firstOrNull { it.romId == "a13gapps" }
-        if (existing != null) { start(existing.id); return existing.id }
+        if (existing != null) {
+            // v1.1.0 gave 12 GB phones Performance; this phone class boots smoother on Smooth.
+            if (existing.preset == "perf" && host.ramGb < 16) setPreset(existing.id, "balanced")
+            start(existing.id); return existing.id
+        }
         val cores = Runtime.getRuntime().availableProcessors()
         val ram = host.ramGb
         val (preset, res) = when {
             ram <= 4 || cores <= 4 -> "battery" to "540×1200"
-            ram >= 12 && cores >= 8 -> "perf" to "720×1600"
+            ram >= 16 && cores >= 8 -> "perf" to "720×1600"
             else -> "balanced" to "720×1600"
         }
         val vm = VmConfig(
