@@ -513,6 +513,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (existing != null) {
             // v1.1.0 gave 12 GB phones Performance; this phone class boots smoother on Smooth.
             if (existing.preset == "perf" && host.ramGb < 16) setPreset(existing.id, "balanced")
+            // v1.2.0 smoothness: existing Smooth machine at 720x1600 moves to
+            // 540x1200 on Start (guest data untouched, no ROM re-download).
+            // The user can pick 720x1600 again in Display settings afterwards;
+            // that choice then sticks because res is no longer the old default
+            // only if they change it after this one migration... to keep their
+            // later choice, migration runs once via a marker file.
+            val marker = java.io.File(app.filesDir, "smooth540-migrated")
+            if (!marker.exists()) {
+                if (existing.preset == "balanced" && existing.res == "720×1600") setResolution(existing.id, "540×1200")
+                marker.writeText("1")
+            }
             start(existing.id); return existing.id
         }
         val cores = Runtime.getRuntime().availableProcessors()
@@ -520,7 +531,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val (preset, res) = when {
             ram <= 4 || cores <= 4 -> "battery" to "540×1200"
             ram >= 16 && cores >= 8 -> "perf" to "720×1600"
-            else -> "balanced" to "720×1600"
+            else -> "balanced" to "540×1200"
         }
         val vm = VmConfig(
             id = repo.newId(), name = "Android 13", engine = Catalog.MODERN, romId = "a13gapps",

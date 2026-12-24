@@ -47,14 +47,17 @@ object GuestProps {
      * Settings > Apps can enable them again), and one compile pass so apps stop starting
      * interpreted. The compile job runs in the background for a few minutes.
      */
-    const val TUNED_VERSION = "2"
+    const val TUNED_VERSION = "3"
     val FIRST_BOOT_SHELL: String = (
         // Software rendering: window/transition animations off (less to draw, feels
         // instant), in-app animator at half speed.
         listOf(
             "settings put global window_animation_scale 0",
             "settings put global transition_animation_scale 0",
-            "settings put global animator_duration_scale 0.5",
+            "settings put global animator_duration_scale 0",
+            // Background blur is expensive on CPU rendering.
+            "settings put global disable_window_blurs 1",
+            "setprop persist.sys.sf.disable_blur true",
         ) +
             listOf(
                 "org.lineageos.updater", "org.lineageos.recorder", "org.lineageos.etar", "org.lineageos.eleven",
@@ -62,6 +65,17 @@ object GuestProps {
                 "com.android.dreams.phototable", "com.android.wallpaper.livepicker", "com.android.bips",
                 "com.android.bookmarkprovider", "com.android.emergency",
             ).map { "pm disable-user --user 0 $it >/dev/null 2>&1" } +
+            // Heavy GMS background components that Play Store does not need:
+            // ads + measurement + feedback. Core GMS/GSF/Vending stay enabled,
+            // so Play Store and Google sign-in keep working. Reversible with
+            // pm enable. Packages absent from the image fail silently.
+            listOf(
+                "com.google.android.gms/com.google.android.gms.ads.AdActivity",
+                "com.google.android.gms/com.google.android.gms.ads.identifier.service.AdvertisingIdService",
+                "com.google.android.gms/com.google.android.gms.measurement.service.MeasurementBrokerService",
+                "com.google.android.feedback",
+                "com.google.android.setupwizard",
+            ).map { "pm disable $it >/dev/null 2>&1" } +
             "(sleep 120; cmd package bg-dexopt-job) </dev/null >/dev/null 2>&1 &"
         ).joinToString("; ")
 

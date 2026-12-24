@@ -170,7 +170,7 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
 
     picking?.let { what ->
         val options = if (what == "preset") Catalog.presets.map { Triple(it.id, it.name, it.sub) }
-        else Catalog.resolutions.map { Triple(it, it, when (it) { "540×1200" -> "Smoothest"; "720×1600" -> "Recommended"; else -> "" }) }
+        else Catalog.resolutions.map { Triple(it, it, when (it) { "540×1200" -> "Smooth (recommended)"; "720×1600" -> "Sharper, slower"; else -> "" }) }
         val current = if (what == "preset") v.preset else v.res
         Dialog(onDismissRequest = { picking = null }) {
             Column(

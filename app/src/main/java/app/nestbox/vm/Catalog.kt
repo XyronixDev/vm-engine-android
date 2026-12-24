@@ -56,14 +56,15 @@ object Catalog {
 
     private const val WAYDROID = "https://sourceforge.net/projects/waydroid/files/images"
 
-    // Android 13 guest has ANGLE, so GPU acceleration (gfxstream) really runs and a
-    // steady 60 fps is the smooth default; if a phone's GPU driver fails, the engine
-    // falls back to software rendering once and remembers it. Preset id "balanced"
-    // stays so the existing machine picks the new tuning up with no migration.
+    // v1.2.0: Smooth is 30 fps. On phones whose GPU driver fails (DN2101/MT6893
+    // phone-proven: vkCreateInstance not found) the guest renders on CPU, and
+    // 720x1600@60 was visibly laggy with frame tearing (Ashok video 2026-12-25).
+    // 540x1200@30 is ~72% fewer pixels per second. Preset id "balanced" stays so
+    // the existing machine picks the new tuning up with no migration.
     // The engine also caps cores/RAM/fps to what the actual phone has.
     val presets = listOf(
         Preset("battery", "Battery", 2, 2, 30, "2 cores · 2 GB cap · 30 fps · pauses when hidden"),
-        Preset("balanced", "Smooth", 6, 4, 60, "6 cores · 4 GB cap · 60 fps · GPU accelerated"),
+        Preset("balanced", "Smooth", 6, 4, 30, "6 cores · 4 GB cap · 30 fps · smoothest"),
         Preset("perf", "Performance", 8, 6, 60, "8 cores · 6 GB cap · 60 fps · for strong phones"),
         Preset("max", "Max", 8, 6, 90, "8 cores · 6 GB cap · up to 90 fps · runs hot"),
     )

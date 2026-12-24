@@ -225,7 +225,11 @@ class ModernEngine(
                 File(guestDir(vm.id), "rootless/tawcroot-stats").delete()
                 line("[vmengine] measurement build: trap statistics on, saved at Power off", 0.45f)
             }
-            startedAt = android.os.SystemClock.elapsedRealtime()
+            if (!retry) startedAt = android.os.SystemClock.elapsedRealtime()
+            // Previous boot's measured time + tweak proof, shown in this boot log.
+            if (!retry) runCatching {
+                File(guestDir(vm.id), "smooth-status.txt").readText().trim()
+            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { line(it.take(200), 0.46f) }
             GuestProps.writeOverlay(guestDir(vm.id), rom, settings.lowMemory, vm, context.applicationInfo.nativeLibraryDir, context.assets)
             // Firing proof for the 64-bit-only fix: helper rewrites this during prepare.
             File(guestDir(vm.id), "nb64-status.txt").delete()
@@ -265,6 +269,11 @@ class ModernEngine(
                 when (e.fields.getOrNull(1)) {
                     "running" -> {
                         watchdog?.cancel()
+                        val bootSecs = (android.os.SystemClock.elapsedRealtime() - startedAt) / 1000
+                        synchronized(log) { log += "[vmengine] guest home in ${bootSecs}s" }
+                        runCatching {
+                            File(guestDir(vm!!.id), "boot-seconds.txt").writeText(bootSecs.toString())
+                        }
                         state.value = VmState.Running
                         openDisplay()
                         scope.launch { tuneRunningGuest() }
@@ -313,6 +322,26 @@ class ModernEngine(
         if (runCatching { tuned.readText() }.getOrNull() != GuestProps.TUNED_VERSION &&
             exitOk(runCatching { sh(GuestProps.FIRST_BOOT_SHELL, 60_000) }.getOrDefault(""))
         ) tuned.writeText(GuestProps.TUNED_VERSION)
+        // Firing proof: read the animation scales back from the guest and
+        // persist them; the next boot log shows this line, and collectLogs
+        // includes it. Only written when the guest actually answers.
+        runCatching {
+            val scales = sh(
+                "settings get global window_animation_scale; " +
+                    "settings get global transition_animation_scale; " +
+                    "settings get global animator_duration_scale; " +
+                    "settings get global disable_window_blurs",
+                20_000,
+            ).lineSequence().drop(1).map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            val bootSecs = runCatching { File(guestDir(id), "boot-seconds.txt").readText().trim() }.getOrNull()
+            if (scales.size >= 4) {
+                File(guestDir(id), "smooth-status.txt").writeText(
+                    "[vmengine] smooth tweaks verified: window=${scales[0]} transition=${scales[1]} " +
+                        "animator=${scales[2]} blurOff=${scales[3]}" +
+                        (bootSecs?.let { ", last boot ${it}s" } ?: "")
+                )
+            }
+        }
         vm?.spoof?.let { p ->
             if (p.region != "Off") sh(Spoof.liveCommands(p).joinToString("; "), 20_000)
             startLocation(p)
@@ -569,6 +598,10 @@ class ModernEngine(
             appendLine("Machine: ${v.name} (${v.id}) · Modern · ${v.romId} · ${v.preset} · ${v.res}")
             appendLine("Phone: ${host.deviceName} · ${host.osVersion} · ${host.socName} · ${host.gpu}")
             appendLine("GPU acceleration: ${settings.gpuAcceleration} (used: $usedGpu)")
+            runCatching { File(guest, "smooth-status.txt").readText().trim() }.getOrNull()
+                ?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
+            runCatching { File(guest, "boot-seconds.txt").readText().trim() }.getOrNull()
+                ?.takeIf { it.isNotBlank() }?.let { appendLine("Last boot to guest home: ${it}s") }
             appendLine("Failure: $message")
         }
         if (h != null) {
@@ -604,8 +637,12 @@ class ModernEngine(
         if (display == 0L) {
             display = VineRuntime.openDisplay(fb.path)
             if (display == 0L) return
-            VineRuntime.setDisplayFrameRate(display, Catalog.preset(v.preset).fps)
         }
+        // Host presentation rate must match the guest refresh (both 30 on
+        // Smooth): mismatched pacing showed as double-text tearing/ghosting
+        // in the v1.1.1 phone video. Set on every open, not just the first,
+        // so a preset change cannot leave a stale rate behind.
+        VineRuntime.setDisplayFrameRate(display, Catalog.preset(v.preset).fps)
         VineRuntime.attachSurface(display, s)
         VineRuntime.startRendering(display)
     }
