@@ -89,7 +89,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
             Item.Switch(NbIcons.Internet, "Guest internet access", "Give the machine a private network behind the phone's connection", { it.guestInternet }) { it.copy(guestInternet = !it.guestInternet) },
             Item.Switch(
                 NbIcons.Memory, "Low memory mode",
-                Android Go settings, smaller app heaps and fewer cached apps in the machine. " +
+                "Android Go settings, smaller app heaps and fewer cached apps in the machine. " +
                     (if (s.lowMemoryAuto) "Automatic: ${if (s.lowMemory) "on" else "off"} for ${vm.host.ramGb} GB of RAM. " else "") +
                     "Applies from the next start",
                 { it.lowMemory },
