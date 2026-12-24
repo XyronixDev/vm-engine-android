@@ -217,6 +217,8 @@ class ModernEngine(
             }
             startedAt = android.os.SystemClock.elapsedRealtime()
             GuestProps.writeOverlay(guestDir(vm.id), rom, settings.lowMemory, vm, context.applicationInfo.nativeLibraryDir, context.assets)
+            // Firing proof for the 64-bit-only fix: helper rewrites this during prepare.
+            File(guestDir(vm.id), "nb64-status.txt").delete()
             if (vm.root) line("[vmengine] root on (su)", 0.46f)
             if (vm.shared) line("[vmengine] shared folder: /sdcard/VMEngine ↔ /sdcard/Host", 0.46f)
             if (settings.lowMemory) line("[vmengine] low memory mode on", 0.46f)
@@ -436,10 +438,18 @@ class ModernEngine(
         val started = System.currentTimeMillis()
         val kmsg = File(guestDir(vm.id), "rootless/rootfs/dev/kmsg")
         var shown = 0
+        var nb64Shown = false
         var lastSize = -1L
         var lastChange = started
         while (scope.isActive && state.value is VmState.Booting) {
             delay(2000)
+            if (!nb64Shown) {
+                val nb64 = runCatching { File(guestDir(vm.id), "nb64-status.txt").readText().trim() }.getOrNull()
+                if (!nb64.isNullOrBlank()) {
+                    nb64Shown = true
+                    line(nb64.take(200), 0.47f)
+                }
+            }
             val size = kmsg.length()
             if (size != lastSize) {
                 lastSize = size

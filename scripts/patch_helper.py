@@ -112,12 +112,19 @@ if tail not in s:
 s = s.replace(tail, "    if (!mkdirs_or_fail(l.run + \"/pulse\", error)) return false;\n    return nb_apply_overlay(l, error);\n}", 1)
 
 
-# ---- VM Engine fixes (phone-proven 2026-12-24, OnePlus DN2101 Android 13) ----
+# ---- VM Engine fixes (phone-proven 2026-12-24/25, OnePlus DN2101 Android 13) ----
 # 1. The tawcroot loader is arm64-only: it cannot exec 32-bit guest binaries even when the
 #    host CPU supports AArch32. Android 11 then dies in early-init: init starts
 #    boringssl_self_test32 (reboot_on_failure), execv fails "Exec format error", init shuts
-#    the guest down (exit 139). So the guest is ALWAYS presented as 64-bit only:
-#    abilist32 emptied, zygote64, 32-bit-only services dropped, own audio HAL.
+#    the guest down (exit 139). So the guest is ALWAYS presented as 64-bit only.
+#    v1.0.2 phone test proved the first attempt did not fire, for two measured reasons:
+#    a) props_64bit_only only matched ro.<partition>.product.cpu.abilist32; the plain
+#       ro.product.cpu.abilist32 (system/product build.prop) never matched, and the
+#       product/system_ext build.prop files were not in the edited list at all.
+#       kmsg showed init.zygote64_32.rc still imported and the abilist32 trigger firing.
+#    b) The rc strip targeted /system/etc/init/boringssl_self_test.rc, which does not
+#       exist in this image: the service is defined in /system/etc/init/hw/init.rc
+#       (trigger at line 85) and the vendor copy is boringssl_self_test32_vendor.
 old = "    const bool own_audio_hal = !o.host_has_32bit && is_regular_file(hal_service) &&"
 assert s.count(old) == 1
 s = s.replace(old, "    const bool own_audio_hal = is_regular_file(hal_service) &&", 1)
@@ -125,31 +132,94 @@ old = "    if (!o.host_has_32bit) {"
 assert s.count(old) == 1
 s = s.replace(old, "    if (true) {  // VM Engine: guest is always 64-bit only (see patch_helper.py)", 1)
 
-# 2. Belt and braces: strip every boringssl_self_test32 trigger/service from the guest rc
-#    files, so init can never start the 32-bit self test even if abilist32 survives.
-#    The 64-bit self test stays. Runs inside nb_apply_overlay (every boot).
+# 1a. props_64bit_only: also match the plain ro.product.cpu.abilist* keys.
+old = """        if (rest == ".product.cpu.abilist") line = key + "=arm64-v8a";
+        else if (rest == ".product.cpu.abilist32") line = key + "=";"""
+assert s.count(old) == 1
+s = s.replace(old, """        if (rest == ".product.cpu.abilist" || key == "ro.product.cpu.abilist" ||
+            key == "ro.product.cpu.abilist64")
+            line = key + "=arm64-v8a";
+        else if (rest == ".product.cpu.abilist32" || key == "ro.product.cpu.abilist32")
+            line = key + "=";""", 1)
+
+# 1b. Edit every partition build.prop that can carry abilist/zygote props.
+old = '        for (const char* f : {"/system/build.prop", "/vendor/build.prop", "/vendor/odm/etc/build.prop"}) {'
+assert s.count(old) == 1
+s = s.replace(old, """        for (const char* f : {"/system/build.prop", "/system/product/etc/build.prop",
+                              "/system/system_ext/etc/build.prop", "/vendor/build.prop",
+                              "/vendor/odm/etc/build.prop", "/odm/etc/build.prop"}) {""", 1)
+
+# 1c. Re-prepare after this fix: bump the rootfs stamp so a rootfs prepared by an
+#     older build is re-extracted, but never delete the guest /data on re-extract.
+old = 'const char* const kStampVersion = "vine-rootfs 1";'
+assert s.count(old) == 1
+s = s.replace(old, 'const char* const kStampVersion = "vine-rootfs vmengine-103";', 1)
+old = "    if (!remove_if_exists(l.rootfs, error) || !remove_if_exists(l.store, error) || !remove_if_exists(l.data, error)) return false;"
+assert s.count(old) == 1
+s = s.replace(old, "    if (!remove_if_exists(l.rootfs, error) || !remove_if_exists(l.store, error)) return false;  // VM Engine: keep guest /data", 1)
+
+# 2. Belt and braces, every boot inside nb_apply_overlay: strip every
+#    boringssl_self_test32 trigger/service/exec_start from the rc files that
+#    actually define it in this image (hw/init.rc + vendor rc), and write a
+#    firing-proof status file the app shows in the boot log. No silent skips:
+#    missing files are reported in the status line.
 old = "    const std::string shared_rc = init_dir + \"/nestbox-shared.rc\";"
 assert s.count(old) == 1
-fix = r'''    for (const char* rc_path : {"/vendor/etc/init/boringssl_self_test.rc",
-                                "/system/etc/init/boringssl_self_test.rc"}) {
-        const std::string full = R + rc_path;
-        const auto text = read_file(full);
-        if (!text || text->find("boringssl_self_test32") == std::string::npos) continue;
-        std::string out;
-        bool skipping = false;
-        size_t at = 0;
-        while (at < text->size()) {
-            size_t nl = text->find('\n', at);
-            std::string ln = text->substr(at, nl == std::string::npos ? std::string::npos : nl - at);
-            at = nl == std::string::npos ? text->size() : nl + 1;
-            const bool indented = !ln.empty() && (ln[0] == ' ' || ln[0] == '\t');
-            if (!indented) skipping = ln.find("boringssl_self_test32") != std::string::npos;
-            if (skipping) continue;
-            out += ln + "\n";
+fix = r"""    {
+        int nb_stripped = 0;
+        std::string nb_missing;
+        for (const char* rc_path : {"/system/etc/init/hw/init.rc",
+                                    "/vendor/etc/init/boringssl_self_test.rc",
+                                    "/system/etc/init/boringssl_self_test.rc"}) {
+            const std::string full = R + rc_path;
+            const auto text = read_file(full);
+            if (!text) { nb_missing += std::string(" ") + rc_path; continue; }
+            if (text->find("boringssl_self_test32") == std::string::npos) continue;
+            std::string out;
+            bool skipping = false;
+            size_t at = 0;
+            while (at < text->size()) {
+                size_t nl = text->find('\n', at);
+                std::string ln = text->substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+                at = nl == std::string::npos ? text->size() : nl + 1;
+                const bool indented = !ln.empty() && (ln[0] == ' ' || ln[0] == '\t');
+                if (!indented)
+                    skipping = ln.find("boringssl_self_test32") != std::string::npos ||
+                               ln.find("ro.product.cpu.abilist32") != std::string::npos;
+                if (skipping || ln.find("boringssl_self_test32") != std::string::npos) {
+                    ++nb_stripped;
+                    continue;
+                }
+                out += ln + "\n";
+            }
+            if (!write_mode(full, out, 0644, error)) return false;
         }
-        if (!write_mode(full, out, 0644, error)) return false;
+        // Firing proof: abilist32 must read empty in every build.prop we can see.
+        int nb_props = 0;
+        for (const char* f : {"/system/build.prop", "/system/product/etc/build.prop",
+                              "/system/system_ext/etc/build.prop", "/vendor/build.prop",
+                              "/vendor/odm/etc/build.prop", "/odm/etc/build.prop"}) {
+            const auto text = read_file(R + f);
+            if (!text) continue;
+            size_t at = 0;
+            while (at < text->size()) {
+                size_t nl = text->find('\n', at);
+                std::string ln = text->substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+                at = nl == std::string::npos ? text->size() : nl + 1;
+                if (ln.find("cpu.abilist32=") != std::string::npos &&
+                    ln.substr(ln.find('=') + 1).find_first_not_of(" \r") != std::string::npos)
+                    ++nb_props;
+            }
+        }
+        const std::string status =
+            "[vmengine] 64-bit only applied: abilist32 cleared (" +
+            std::to_string(nb_props) + " non-empty left), boringssl32 stripped (" +
+            std::to_string(nb_stripped) + " lines)" +
+            (nb_missing.empty() ? "" : ", rc not found:" + nb_missing) + "\n";
+        fprintf(stderr, "%s", status.c_str());
+        write_file(l.instance + "/nb64-status.txt", status);
     }
-'''
+"""
 s = s.replace(old, fix + old, 1)
 
 # 3. Android 11 vendor has no ANGLE (mesa/swiftshader only, verified in the image):
