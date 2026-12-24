@@ -65,13 +65,13 @@ class VmRepository(private val context: Context) {
      * VM Engine has exactly ONE machine. If older builds created extras (e.g. "Machine 2"),
      * only the primary is exposed to the UI/engine; the extras' files are left untouched
      * on disk (never deleted here), they are simply not listed or started.
-     * Primary = the auto-created "Android 11" machine if present, else the first config.
+     * Primary = the Android 13 machine. Machines from the Android 11 builds
+     * (romId a11gapps) are left on disk untouched — never deleted, never started —
+     * so no user data is lost by the ROM pivot; the app creates the Android 13
+     * machine on first Start System.
      */
-    private fun primaryOnly(list: List<VmConfig>): List<VmConfig> {
-        if (list.size <= 1) return list
-        val primary = list.firstOrNull { it.name == "Android 11" } ?: list.first()
-        return listOf(primary)
-    }
+    private fun primaryOnly(list: List<VmConfig>): List<VmConfig> =
+        list.filter { it.romId == "a13gapps" }.take(1)
 
     /** Twoyi's fixed rootfs path, its loader link and boot log, from the Classic mode. */
     private fun removeClassicLeftovers() {
@@ -89,7 +89,7 @@ class VmRepository(private val context: Context) {
 
     private fun demo() = listOf(
         VmConfig(
-            "vm1", "Main", Catalog.MODERN, "a11gapps", preset = "balanced", res = "1080×2400", root = true, xposed = false, gms = false, keepAlive = true,
+            "vm1", "Main", Catalog.MODERN, "a13gapps", preset = "balanced", res = "1080×2400", root = true, xposed = false, gms = false, keepAlive = true,
             spoof = SpoofProfile("Tokyo", 35.6812, 139.7671, "JP", "Pixel 8", joystick = true),
             snapshots = listOf(
                 Snapshot("Clean + Magisk", "Oct 12 · 14:02", "1.4 GB"),

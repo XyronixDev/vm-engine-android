@@ -133,7 +133,7 @@ object NbIcons {
     val Bug = Icons.Rounded.BugReport
 
     fun rom(id: String) = when (id) {
-        "a11gapps" -> Shop
+        "a13gapps" -> Shop
         "a13imp", "imp" -> UploadFile
         else -> Android
     }

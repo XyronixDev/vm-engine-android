@@ -206,7 +206,7 @@ class ModernEngine(
             val (w, h) = vm.res.split('×', 'x').map { it.trim().toInt() }.let { it[0] to it[1] }
             val dm = context.resources.displayMetrics
             val dpi = (dm.densityDpi * w / dm.widthPixels.coerceAtLeast(1)).coerceIn(160, 640)
-            line("[vmengine] boot ${w}x$h @ ${p.fps} · software rendering (mesa)", 0.45f)
+            line("[vmengine] boot ${w}x$h @ ${p.fps}", 0.45f)
             // The rootfs only exists after the first boot extracts it, so this applies from the second boot.
             // NestBox's engine build applies these on every start, from the first boot.
             val rom = Catalog.rom(vm.romId)
@@ -225,7 +225,8 @@ class ModernEngine(
             val gpuFailed = gpuPrefs.getInt(GPU_FAILED, 0) == versionCode()
             val gpu = settings.gpuAcceleration && rom.sdk >= 33 && !gpuFailed
             if (settings.gpuAcceleration && rom.sdk < 33) line("[vmengine] Android ${GuestProps.release(rom.sdk)} has no ANGLE: software rendering", 0.46f)
-            else if (settings.gpuAcceleration && gpuFailed) line("[vmengine] this phone's GPU driver failed with NestBox before: software rendering", 0.46f)
+            else if (settings.gpuAcceleration && gpuFailed) line("[vmengine] this phone's GPU driver failed before: software rendering", 0.46f)
+            if (gpu) line("[vmengine] GPU acceleration on (ANGLE/gfxstream)", 0.46f)
             usedGpu = gpu
             val reply = link.request(
                 "start", vm.id, guestDir(vm.id).path,

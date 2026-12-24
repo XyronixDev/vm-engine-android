@@ -153,7 +153,7 @@ s = s.replace(old, """        for (const char* f : {"/system/build.prop", "/syst
 #     older build is re-extracted, but never delete the guest /data on re-extract.
 old = 'const char* const kStampVersion = "vine-rootfs 1";'
 assert s.count(old) == 1
-s = s.replace(old, 'const char* const kStampVersion = "vine-rootfs vmengine-103";', 1)
+s = s.replace(old, 'const char* const kStampVersion = "vine-rootfs vmengine-110";', 1)
 old = "    if (!remove_if_exists(l.rootfs, error) || !remove_if_exists(l.store, error) || !remove_if_exists(l.data, error)) return false;"
 assert s.count(old) == 1
 s = s.replace(old, "    if (!remove_if_exists(l.rootfs, error) || !remove_if_exists(l.store, error)) return false;  // VM Engine: keep guest /data", 1)

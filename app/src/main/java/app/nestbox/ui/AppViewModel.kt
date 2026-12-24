@@ -464,7 +464,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Android 11 system download (Select System screen)
+    // ---- Android 13 system download (Select System screen)
     data class RomState(val downloaded: Boolean = false, val downloading: Boolean = false,
                         val progress: Float = 0f, val label: String = "")
     private val _romState = MutableStateFlow(RomState())
@@ -486,14 +486,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Real download with progress; interrupted downloads resume from .part ranges. */
     fun downloadRom() {
         if (romJob?.isActive == true) return
-        if (romFilesPresent()) { refreshRomState(); showToast("Android 11.0.0 is already downloaded"); return }
+        if (romFilesPresent()) { refreshRomState(); showToast("Android 13 is already downloaded"); return }
         _romState.value = RomState(downloading = true, label = "Starting download")
         romJob = viewModelScope.launch {
             runCatching { RomStore(app).ensureWaydroid(Catalog.roms.first()) { p, label ->
                 _romState.value = RomState(downloading = true, progress = p, label = label)
             } }.onSuccess {
                 _romState.value = RomState(downloaded = true, progress = 1f, label = "Downloaded")
-                showToast("Android 11.0.0 downloaded")
+                showToast("Android 13 downloaded")
             }.onFailure {
                 _romState.value = RomState(downloaded = romFilesPresent(), label = it.message ?: "Download failed")
                 showToast("Download failed · tap Download to resume")
@@ -501,13 +501,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Start System: creates the Android 11 machine (root ON) on first use, then starts it. */
+    /**
+     * Start System: creates the one Android 13 machine (root ON) on first use, then starts it.
+     * Adaptive default: weak phones get a lighter preset/resolution, strong phones the
+     * full smooth one — one setting is not forced on every device. An old Android 11
+     * machine from earlier builds is never started or deleted; it is simply not the
+     * primary machine any more (see VmRepository.primaryOnly).
+     */
     fun startSystem(): String {
-        val existing = repo.vms.value.firstOrNull()
+        val existing = repo.vms.value.firstOrNull { it.romId == "a13gapps" }
         if (existing != null) { start(existing.id); return existing.id }
+        val cores = Runtime.getRuntime().availableProcessors()
+        val ram = host.ramGb
+        val (preset, res) = when {
+            ram <= 4 || cores <= 4 -> "battery" to "540×1200"
+            ram >= 12 && cores >= 8 -> "perf" to "720×1600"
+            else -> "balanced" to "720×1600"
+        }
         val vm = VmConfig(
-            id = repo.newId(), name = "Android 11", engine = Catalog.MODERN, romId = "a11gapps",
-            preset = app.settings.settings.value.defaultPreset, res = "720×1600",
+            id = repo.newId(), name = "Android 13", engine = Catalog.MODERN, romId = "a13gapps",
+            preset = preset, res = res,
             root = true, xposed = false, gms = true, keepAlive = true, shared = true,
         )
         repo.add(vm)

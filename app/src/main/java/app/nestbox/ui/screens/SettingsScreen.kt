@@ -87,6 +87,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
         ),
         "Engine" to listOf(
             Item.Switch(NbIcons.Internet, "Guest internet access", "Give the machine a private network behind the phone's connection", { it.guestInternet }) { it.copy(guestInternet = !it.guestInternet) },
+            Item.Switch(NbIcons.Bolt, "GPU acceleration", "Use the phone GPU (ANGLE). If this phone's GPU driver fails, the machine restarts once with software rendering and remembers it", { it.gpuAcceleration }) { it.copy(gpuAcceleration = !it.gpuAcceleration) },
             Item.Switch(
                 NbIcons.Memory, "Low memory mode",
                 "Android Go settings, smaller app heaps and fewer cached apps in the machine. " +

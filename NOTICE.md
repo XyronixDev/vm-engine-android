@@ -4,7 +4,7 @@ VM Engine (com.xyronixdev.vmengine) is a fork of **NestBox**
 (github.com/rifatrajbd/NestBox-An-Android-Emulator-Support-Lineage-OS),
 licensed under **GNU GPL v3.0** (see LICENSE). Changes in this fork:
 renamed to VM Engine, English UI, exactly one guest system
-(Android 11.0.0, LineageOS 18.1 GAPPS Waydroid image), root (su) on by
+(Android 13, LineageOS 20 GAPPS arm64_only Waydroid image), root (su) on by
 default with a Root Management test, Select System first screen,
 dummy snapshot/maintenance actions removed, all features free
 (no VIP, no ads, no paywall).

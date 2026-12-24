@@ -110,7 +110,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                 IconBtn(NbIcons.Settings, Nb.Text3) { nav.navigate(Routes.Settings) }
                 IconBtn(NbIcons.Tune, Nb.Text3) { nav.navigate(Routes.Setup) }
             }
-            // The one system: Android 11.0.0 (root + Google Play, all features free)
+            // The one system: Android 13 (root + Google Play, all features free)
             val romState by vm.romState.collectAsStateWithLifecycle()
             LaunchedEffect(Unit) { vm.refreshRomState() }
             Column(
@@ -120,9 +120,9 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Android 11.0.0", style = ui(Nb.T16, 600))
-                        Text("v20250628 / 1.02 GB / arm64", style = mono(Nb.T11_5))
-                        Text("64-bit Android 11 · Root (su) · Google Play · Free", style = ui(Nb.T12, 400, Nb.Green))
+                        Text("Android 13", style = ui(Nb.T16, 600))
+                        Text("v20260927 / 1.25 GB / arm64", style = mono(Nb.T11_5))
+                        Text("64-bit Android 13 · Root (su) · Google Play · Free", style = ui(Nb.T12, 400, Nb.Green))
                     }
                     Box(
                         Modifier.height(40.dp).clip(RoundedCornerShape(Nb.R12))
@@ -142,7 +142,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                     if (romState.label.isNotBlank()) Text(romState.label, style = mono(Nb.T11))
                 }
                 Text(
-                    "First start downloads the system if needed (1.02 GB, Wi-Fi recommended), then boots it. Root is ON by default.",
+                    "First start downloads the system if needed (1.25 GB, Wi-Fi recommended), then boots it. Root is ON by default. Needs a 64-bit (arm64) phone with 4 GB RAM or more; 32-bit-only phones cannot run this machine.",
                     style = ui(Nb.T12, 400, Nb.Text3).copy(lineHeight = Nb.T12 * 1.45),
                 )
             }

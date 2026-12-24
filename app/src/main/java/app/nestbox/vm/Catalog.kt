@@ -1,6 +1,6 @@
 package app.nestbox.vm
 
-/** VM Engine catalog: exactly ONE system — Android 11.0.0 (LineageOS 18.1 GAPPS, Waydroid image). */
+/** VM Engine catalog: exactly ONE system — Android 13 (LineageOS 20 GAPPS arm64_only, the image this engine was built and tested with). */
 object Catalog {
     const val MODERN = "modern"
 
@@ -28,39 +28,43 @@ object Catalog {
     data class Region(val code: String, val carrier: String, val mcc: String, val tz: String, val locale: String)
 
     val modes = listOf(
-        Mode(MODERN, "Modern", "Wayondroid engine · Android 11 · one machine"),
+        Mode(MODERN, "Modern", "Wayondroid engine · Android 13 · one machine"),
     )
 
-    // Verified 2026-12-24 from Waydroid OTA JSON (ota.waydro.id) + SourceForge listing:
-    // latest/last LineageOS 18.1 arm64 build 20250628. Real size 1.02 GB total (not X8's 401M).
+    // Verified 2026-12-25 from Waydroid OTA JSON (ota.waydro.id system/vendor
+    // waydroid_arm64_only): latest GAPPS system 20260927 + same-date MAINLINE vendor.
+    // arm64_only: no 32-bit guest code at all, matching the arm64-only tawcroot loader.
+    // NestBox's own tested default is this LineageOS 20 GAPPS image (their catalog
+    // a13gapps, 1.2 GB); the Android 11 image was never an engine-tested image.
     val roms = listOf(
         Rom(
-            "a11gapps", MODERN, "Android 11.0.0", "ROOT", "11 GApps",
-            "LineageOS 18.1 · Play Store · root (su) · 1.02 GB download", "1.02 GB",
+            "a13gapps", MODERN, "Android 13", "ROOT", "13 GApps",
+            "LineageOS 20 · Play Store · root (su) · 1.25 GB download", "1.25 GB",
             Source.Waydroid(
                 Source.File(
-                    "$WAYDROID/system/lineage/waydroid_arm64/lineage-18.1-20250628-GAPPS-waydroid_arm64-system.zip/download",
-                    "7bd5894ffe8a0c20fe6cfdf139d2b0da9ee462ece2b92ede58d67a31725bdc83", 884_683_409,
+                    "$WAYDROID/system/lineage/waydroid_arm64_only/lineage-20.0-20260927-GAPPS-waydroid_arm64_only-system.zip/download",
+                    "29bf7d8b0a795f2b6972acc6bebb3607afc357b8d91a5e95310335bda87a728d", 1_176_311_793,
                 ),
                 Source.File(
-                    "$WAYDROID/vendor/waydroid_arm64/lineage-18.1-20250628-MAINLINE-waydroid_arm64-vendor.zip/download",
-                    "e3b81b0c7f86d316350081a5d43622dd5dc2f9e028f10a715422133853ba886c", 133_661_506,
+                    "$WAYDROID/vendor/waydroid_arm64_only/lineage-20.0-20260927-MAINLINE-waydroid_arm64_only-vendor.zip/download",
+                    "bd502c53ada5019e0fad3beb6feb248ce45c9ea500870f4725e0d12624baef0a", 77_357_342,
                 ),
             ),
-            gms = true, sdk = 30,
+            gms = true, sdk = 33,
         ),
     )
 
     private const val WAYDROID = "https://sourceforge.net/projects/waydroid/files/images"
 
-    // Android 11 guest renders in software (mesa, no ANGLE), so the default "balanced"
-    // preset is tuned for smoothness, not headline fps: 6 cores feed the software
-    // renderer, a steady 30 fps target avoids the jank of missing a 60 fps deadline,
-    // and existing machines (preset id "balanced") pick this up automatically.
+    // Android 13 guest has ANGLE, so GPU acceleration (gfxstream) really runs and a
+    // steady 60 fps is the smooth default; if a phone's GPU driver fails, the engine
+    // falls back to software rendering once and remembers it. Preset id "balanced"
+    // stays so the existing machine picks the new tuning up with no migration.
+    // The engine also caps cores/RAM/fps to what the actual phone has.
     val presets = listOf(
         Preset("battery", "Battery", 2, 2, 30, "2 cores · 2 GB cap · 30 fps · pauses when hidden"),
-        Preset("balanced", "Smooth", 6, 4, 30, "6 cores · 4 GB cap · 30 fps · smoothest on software rendering"),
-        Preset("perf", "Performance", 6, 4, 60, "6 cores · 4 GB cap · 60 fps · may stutter in software rendering"),
+        Preset("balanced", "Smooth", 6, 4, 60, "6 cores · 4 GB cap · 60 fps · GPU accelerated"),
+        Preset("perf", "Performance", 8, 6, 60, "8 cores · 6 GB cap · 60 fps · for strong phones"),
         Preset("max", "Max", 8, 6, 90, "8 cores · 6 GB cap · up to 90 fps · runs hot"),
     )
 
