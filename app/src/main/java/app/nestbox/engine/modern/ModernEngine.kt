@@ -236,11 +236,28 @@ class ModernEngine(
             if (vm.root) line("[vmengine] root on (su)", 0.46f)
             if (vm.shared) line("[vmengine] shared folder: /sdcard/VMEngine ↔ /sdcard/Host", 0.46f)
             if (settings.lowMemory) line("[vmengine] low memory mode on", 0.46f)
+            // v1.2.1 GPU probe build: a remembered GPU failure must not hide the
+            // fix. Each app version forgets it once and tries the GPU again;
+            // if it fails again, gpuFallback remembers it for this version.
+            if (!retry && gpuPrefs.getInt(GPU_FAILED_CLEARED_FOR, -1) != versionCode()) {
+                val wasFailed = gpuPrefs.getBoolean(GPU_FAILED, false)
+                gpuPrefs.edit().remove(GPU_FAILED)
+                    .putInt(GPU_FAILED_CLEARED_FOR, versionCode()).apply()
+                if (wasFailed) line("[vmengine] GPU failure forgotten for this version: trying GPU again", 0.46f)
+            }
             val gpuFailed = gpuPrefs.getBoolean(GPU_FAILED, false)
             val gpu = settings.gpuAcceleration && rom.sdk >= 33 && !gpuFailed
             if (settings.gpuAcceleration && rom.sdk < 33) line("[vmengine] Android ${GuestProps.release(rom.sdk)} has no ANGLE: software rendering", 0.46f)
             else if (settings.gpuAcceleration && gpuFailed) line("[vmengine] this phone's GPU driver failed before: software rendering", 0.46f)
             if (gpu) line("[vmengine] GPU acceleration on (ANGLE/gfxstream)", 0.46f)
+            // App-process Vulkan probe: the helper runs the same probe in
+            // kumquat's exec context (vkprobe.log, shown by watchBoot). The
+            // pair decides whether the GPU failure is a namespace problem.
+            if (!retry && settings.gpuAcceleration) line(VkProbe.summaryLine().take(220), 0.46f)
+            // Previous boot's GPU firing proof, if the GPU path ever ran.
+            if (!retry) runCatching {
+                File(guestDir(vm.id), "gpu-status.txt").readText().trim()
+            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { line(it.take(220), 0.46f) }
             usedGpu = gpu
             val reply = link.request(
                 "start", vm.id, guestDir(vm.id).path,
@@ -345,6 +362,36 @@ class ModernEngine(
         vm?.spoof?.let { p ->
             if (p.region != "Off") sh(Spoof.liveCommands(p).joinToString("; "), 20_000)
             startLocation(p)
+        }
+        // GPU firing proof, only when the GPU path was used: the guest's own
+        // renderer string read back over the shell, plus the vinefb header's
+        // frame count and gpu_resource flag (nonzero = frames stay on the
+        // host GPU instead of CPU pixels). Persisted for the next boot log
+        // and collectLogs; "GPU on" alone is never claimed as proof.
+        if (usedGpu) runCatching {
+            delay(5_000)
+            val renderer = sh(
+                "getprop ro.hardware.vulkan; getprop ro.hardware.egl; " +
+                    "dumpsys SurfaceFlinger | grep -i -m 3 'gles\\|renderer\\|angle\\|mali\\|swiftshader\\|llvmpipe'",
+                30_000,
+            ).lineSequence().drop(1).map { it.trim() }.filter { it.isNotEmpty() }
+                .joinToString(" | ").take(180)
+            val fb = File(guestDir(id), "shared/vinefb")
+            var frames = -1
+            var gpuResource = -1
+            if (fb.isFile && fb.length() >= 44) {
+                val head = ByteArray(44)
+                fb.inputStream().use { it.read(head) }
+                fun u32(at: Int) = (head[at].toInt() and 0xff) or
+                    ((head[at + 1].toInt() and 0xff) shl 8) or
+                    ((head[at + 2].toInt() and 0xff) shl 16) or
+                    ((head[at + 3].toInt() and 0xff) shl 24)
+                frames = u32(36) // VineFbHeader.frame_count
+                gpuResource = u32(40) // VineFbHeader.gpu_resource
+            }
+            File(guestDir(id), "gpu-status.txt").writeText(
+                "[vmengine] GPU renderer: $renderer; frames=$frames gpu_resource=$gpuResource"
+            )
         }
     }
 
@@ -484,6 +531,7 @@ class ModernEngine(
         val kmsg = File(guestDir(vm.id), "rootless/rootfs/dev/kmsg")
         var shown = 0
         var nb64Shown = false
+        var vkprobeShown = false
         var lastSize = -1L
         var lastChange = started
         while (scope.isActive && state.value is VmState.Booting) {
@@ -492,6 +540,18 @@ class ModernEngine(
                 if (!nb64.isNullOrBlank()) {
                     nb64Shown = true
                     line(nb64.take(200), 0.47f)
+                }
+            }
+            if (!vkprobeShown && usedGpu) {
+                // Exec-context probe results, written by the helper before
+                // kumquat starts (plain + LD_LIBRARY_PATH runs).
+                val probe = runCatching {
+                    File(guestDir(vm.id), "rootless/logs/vkprobe.log").readLines()
+                        .filter { it.startsWith("[vmengine] vkprobe ") }
+                }.getOrNull().orEmpty()
+                if (probe.isNotEmpty()) {
+                    vkprobeShown = true
+                    probe.forEach { line(it.take(220), 0.47f) }
                 }
             }
             delay(2000)
@@ -532,8 +592,8 @@ class ModernEngine(
         val v = vm ?: return fail(message)
         if (gpuRetried) return fail(message)
         gpuRetried = true
-        // Remembered on this device, not per app version: a Vulkan loader that
-        // lacks vkCreateInstance will not grow one on update.
+        // Remembered on this device; the next app version forgets it once and
+        // tries the GPU again (v1.2.1 probe build must not be hidden by it).
         gpuPrefs.edit().putBoolean(GPU_FAILED, true).apply()
         line("[vmengine] GPU failed, retrying with software rendering", 0.44f)
         line("[vmengine] GPU failure was: $message", 0.44f)
@@ -602,6 +662,8 @@ class ModernEngine(
                 ?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
             runCatching { File(guest, "boot-seconds.txt").readText().trim() }.getOrNull()
                 ?.takeIf { it.isNotBlank() }?.let { appendLine("Last boot to guest home: ${it}s") }
+            runCatching { File(guest, "gpu-status.txt").readText().trim() }.getOrNull()
+                ?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
             appendLine("Failure: $message")
         }
         if (h != null) {
@@ -615,6 +677,9 @@ class ModernEngine(
         if (!kmsgFile.isFile || kmsgFile.length() == 0L) {
             texts["kmsg-note.txt"] = "kmsg empty at collect time (truncated by a retry prepare, or guest init wrote nothing). See engine-logs-attempt1/kmsg.txt for the GPU attempt."
         }
+        // App-process probe in full; the exec-context runs are in
+        // engine-logs/vkprobe.log (and engine-logs-attempt1 after a fallback).
+        texts["vkprobe-app.txt"] = VkProbe.fullText()
         texts["nestbox-boot.txt"] = synchronized(log) { log.joinToString("\n") }
         return BootLogs.save(
             context, v.name, texts,
@@ -742,6 +807,7 @@ class ModernEngine(
 
     companion object {
         private const val GPU_FAILED = "gpu_failed_device"
+        private const val GPU_FAILED_CLEARED_FOR = "gpu_failed_cleared_for_version"
         val KEYS = intArrayOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_APP_SWITCH)
         private val GMS_PACKAGES = listOf("com.google.android.gms", "com.google.android.gsf", "com.android.vending")
     }

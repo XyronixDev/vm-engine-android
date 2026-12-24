@@ -296,5 +296,127 @@ new = """             "/dev/pts:/dev/pts", l.run + ":/run/user/1000"}) {
 if old not in t:
     raise SystemExit("binds() not found in rootless_instance.cpp")
 t = t.replace(old, new, 1)
+
+# VM Engine v1.2.1 GPU probe (GPU-PATH-PLAN.md Step 1+2): kumquat's gfxstream backend
+# dlopen("libvulkan.so") fails to resolve the global commands on Mali phones
+# (DN2101 phone log: vkCreateInstance not found). Before kumquat starts, run the
+# vkprobe executable in kumquat's exact exec context (same cwd, same environ),
+# once plain and once with LD_LIBRARY_PATH, and spawn kumquat itself with
+# LD_LIBRARY_PATH=/system/lib64:<lib_dir>. Output: logs/vkprobe.log.
+old = "pid_t parent_of(pid_t pid) {"
+assert t.count(old) == 1, "parent_of anchor not found"
+probe_code = r'''
+// VM Engine: spawn with extra environment entries ("KEY=value", replacing any
+// inherited entry of the same key). Used for kumquat's LD_LIBRARY_PATH.
+pid_t spawn_env(const std::vector<std::string>& argv, const std::string& cwd,
+                const std::string& log_path, const std::vector<std::string>& extra_env) {
+    const int log = open_log(log_path, true);
+    const pid_t pid = fork();
+    if (pid != 0) {
+        if (log >= 0) close(log);
+        return pid;
+    }
+    prctl(PR_SET_PDEATHSIG, SIGTERM);
+    redirect_stdio(log);
+    close_other_fds();
+    if (chdir(cwd.c_str()) != 0) _exit(126);
+    std::vector<std::string> env;
+    for (char** e = environ; *e; ++e) {
+        const std::string entry = *e;
+        bool replaced = false;
+        for (const std::string& x : extra_env)
+            if (entry.compare(0, x.find('=') + 1, x.substr(0, x.find('=') + 1)) == 0) replaced = true;
+        if (!replaced) env.push_back(entry);
+    }
+    for (const std::string& x : extra_env) env.push_back(x);
+    auto args = cstrings(argv);
+    auto envp = cstrings(env);
+    execve(args[0], args.data(), envp.data());
+    fprintf(stderr, "exec %s: %s\n", args[0], strerror(errno));
+    _exit(127);
+}
+
+// VM Engine: run the Vulkan probe synchronously (5s cap) in kumquat's exec
+// context, appending to logs/vkprobe.log. Never blocks boot for long and
+// never fails it: the probe is evidence, not a gate.
+void run_vkprobe(const std::string& lib_dir, const std::string& cwd, const std::string& log_path) {
+    const std::string probe = lib_dir + "/libvine_vkprobe.so";
+    if (!is_regular_file(probe)) {
+        if (FILE* f = fopen(log_path.c_str(), "w")) {
+            fprintf(f, "[vmengine] vkprobe exec: probe missing in this build\n");
+            fclose(f);
+        }
+        return;
+    }
+    const std::string ld = "LD_LIBRARY_PATH=/system/lib64:" + lib_dir;
+    const struct {
+        const char* label;
+        std::vector<std::string> env;
+    } runs[] = {{"exec", {}}, {"exec+ldpath", {ld}}};
+    bool first = true;
+    for (const auto& run : runs) {
+        const int log = open(log_path.c_str(),
+                             O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | (first ? O_TRUNC : 0), 0644);
+        first = false;
+        const pid_t pid = fork();
+        if (pid == 0) {
+            prctl(PR_SET_PDEATHSIG, SIGKILL);
+            redirect_stdio(log);
+            close_other_fds();
+            if (chdir(cwd.c_str()) != 0) _exit(126);
+            std::vector<std::string> env;
+            for (char** e = environ; *e; ++e) {
+                const std::string entry = *e;
+                bool replaced = false;
+                for (const std::string& x : run.env)
+                    if (entry.compare(0, x.find('=') + 1, x.substr(0, x.find('=') + 1)) == 0)
+                        replaced = true;
+                if (!replaced) env.push_back(entry);
+            }
+            for (const std::string& x : run.env) env.push_back(x);
+            std::vector<std::string> argv = {probe, run.label};
+            auto args = cstrings(argv);
+            auto envp = cstrings(env);
+            execve(args[0], args.data(), envp.data());
+            fprintf(stderr, "[vmengine] vkprobe %s: exec failed: %s\n", run.label, strerror(errno));
+            _exit(127);
+        }
+        if (log >= 0) close(log);
+        if (pid < 0) continue;
+        for (int waited = 0; waited < 5000; waited += 50) {
+            int status = 0;
+            if (waitpid(pid, &status, WNOHANG) == pid) break;
+            if (waited == 4950) {
+                kill(pid, SIGKILL);
+                waitpid(pid, &status, 0);
+                if (FILE* f = fopen(log_path.c_str(), "a")) {
+                    fprintf(f, "[vmengine] vkprobe %s: timed out after 5s\n", run.label);
+                    fclose(f);
+                }
+            }
+            usleep(50 * 1000);
+        }
+    }
+}
+
+'''
+t = t.replace(old, probe_code + old, 1)
+
+old = """    if (cfg_.gpu) {
+        kumquat_pid_ = spawn({lib + "libvine_kumquat.so", "kumquat-gpu-0", "vine-gralloc",
+                              vine::display::gpu_ahb_socket(layout_.vinefb)}, layout_.run,
+                             layout_.logs + "/vine_kumquat.log");
+    }"""
+assert t.count(old) == 1, "kumquat spawn not found"
+new = """    if (cfg_.gpu) {
+        // VM Engine v1.2.1: probe the host Vulkan loader in this exact exec
+        // context first, then give kumquat the system library path (Step 2).
+        run_vkprobe(cfg_.lib_dir, layout_.run, layout_.logs + "/vkprobe.log");
+        kumquat_pid_ = spawn_env({lib + "libvine_kumquat.so", "kumquat-gpu-0", "vine-gralloc",
+                                  vine::display::gpu_ahb_socket(layout_.vinefb)}, layout_.run,
+                                 layout_.logs + "/vine_kumquat.log",
+                                 {"LD_LIBRARY_PATH=/system/lib64:" + cfg_.lib_dir});
+    }"""
+t = t.replace(old, new, 1)
 open(ipath, "w", encoding="utf-8").write(t)
 print("patched", ipath)

@@ -33,3 +33,13 @@ echo "staged $(stat -c %s "$JNI/libvine_helper.so") bytes at jniLibs/arm64-v8a/l
 "$BIN/clang" --target=aarch64-linux-android29 -O2 -fPIE -pie -Wall -o "$OUT/nbsu" "$HERE/nbsu.c"
 "$BIN/llvm-strip" -o "$JNI/libnbsu.so" "$OUT/nbsu"
 echo "staged $(stat -c %s "$JNI/libnbsu.so") bytes at jniLibs/arm64-v8a/libnbsu.so"
+# Vulkan probe (v1.2.1): same source, two contexts. The PIE executable is spawned by the
+# helper exactly like libvine_kumquat.so; the JNI library runs in the app process.
+"$BIN/clang" --target=aarch64-linux-android29 -O2 -fPIE -pie -Wall -o "$OUT/vkprobe" "$HERE/vkprobe.c" -ldl
+"$BIN/llvm-strip" -o "$JNI/libvine_vkprobe.so" "$OUT/vkprobe"
+echo "staged $(stat -c %s "$JNI/libvine_vkprobe.so") bytes at jniLibs/arm64-v8a/libvine_vkprobe.so"
+"$BIN/clang" --target=aarch64-linux-android29 -O2 -fPIC -shared -Wall -DVKPROBE_JNI \
+  -I"$BIN/../sysroot/usr/include" \
+  -o "$OUT/libvkprobe_jni.so" "$HERE/vkprobe.c" -ldl
+"$BIN/llvm-strip" -o "$JNI/libvkprobe_jni.so" "$OUT/libvkprobe_jni.so"
+echo "staged $(stat -c %s "$JNI/libvkprobe_jni.so") bytes at jniLibs/arm64-v8a/libvkprobe_jni.so"
