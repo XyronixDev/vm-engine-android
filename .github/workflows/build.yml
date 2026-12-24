@@ -12,10 +12,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack source zip and commit source tree
         run: |
-          if [ -f vm-engine-src-v111.zip ]; then
-            unzip -o -q vm-engine-src-v111.zip
+          if [ -f vm-engine-src-v120.zip ]; then
+            unzip -o -q vm-engine-src-v120.zip
             rm -f app/src/main/java/app/nestbox/ui/screens/WizardScreen.kt
-            rm vm-engine-src-v111.zip
+            rm vm-engine-src-v120.zip
             git config user.name "XyronixDev"
             git config user.email "ocord182@gmail.com"
             git add -A
