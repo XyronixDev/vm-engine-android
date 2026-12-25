@@ -307,6 +307,7 @@ class ModernEngine(
                 File(guestDir(vm.id), "gpu-status.txt").readText().trim()
             }.getOrNull()?.takeIf { it.isNotBlank() }?.let { line(it.take(220), 0.46f) }
             usedGpu = gpu
+            line("[vmengine] display size applied: " + w + "x" + h + " dpi=" + dpi, 0.46f)
             val reply = link.request(
                 "start", vm.id, guestDir(vm.id).path,
                 "ram_mb=${p.ramGb * 1024}",

@@ -130,7 +130,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             while (true) {
                 _hostTemp.value = host.tempC()
-                delay(10_000)
+                delay(30_000)
             }
         }
         // Machines that were running when the app last closed: reattach, or learn HyperOS killed them.
@@ -415,7 +415,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setPreset(id: String, preset: String) = changeHardware(id) { it.copy(preset = preset) }
 
-    fun setResolution(id: String, res: String) = changeHardware(id) { it.copy(res = res) }
+    fun setResolution(id: String, res: String) {
+        changeHardware(id) { it.copy(res = res) }
+        logDisplaySize(res)
+        showToast("Display size: $res (applies on next start)")
+    }
+
+    /**
+     * Home display-size selector: works before the machine exists too.
+     * The choice is stored and used when Start System creates the machine;
+     * for an existing machine it updates its config for the next start.
+     */
+    fun setDisplaySize(res: String) {
+        app.getSharedPreferences("vmengine", android.content.Context.MODE_PRIVATE)
+            .edit().putString("display_size", res).apply()
+        val existing = repo.vms.value.firstOrNull { it.romId in setOf("a13gapps", "a13slim", "a13import") }
+        if (existing != null) repo.update(existing.id) { it.copy(res = res) }
+        logDisplaySize(res)
+        showToast("Display size: $res (applies on next start)")
+    }
+
+    /** Firing proof: every display-size pick lands in the log file. */
+    private fun logDisplaySize(res: String) {
+        android.util.Log.i("VMEngine", "[vmengine] display size selected: $res")
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dir = java.io.File(android.os.Environment.getExternalStorageDirectory(), "VMEngine/logs")
+                dir.mkdirs()
+                java.io.File(dir, "display.log").appendText("[vmengine] display size selected: $res\n")
+            }
+        }
+    }
 
     private fun changeHardware(id: String, change: (VmConfig) -> VmConfig) {
         val vm = repo.get(id) ?: return
@@ -426,13 +456,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (st == VmStatus.Running || st == VmStatus.Booting) showToast("Applies on next restart")
     }
 
-    fun takeSnapshot(id: String) {
-        val vm = repo.get(id) ?: return
-        val time = SimpleDateFormat("HH:mm", Locale.US).format(Date())
-        val size = "%.1f GB".format(Locale.US, 1.2 + Catalog.preset(vm.preset).ramGb * 0.3)
-        repo.update(id) { it.copy(snapshots = listOf(Snapshot("Snapshot " + (it.snapshots.size + 1), "Today · $time", size)) + it.snapshots) }
-        showToast("Snapshot saved")
-    }
 
     fun copyAdb() {
         val cm = app.getSystemService(ClipboardManager::class.java)
@@ -863,11 +886,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val cores = Runtime.getRuntime().availableProcessors()
         val ram = host.ramGb
-        val (preset, res) = when {
+        val (preset, adaptiveRes) = when {
             ram <= 4 || cores <= 4 -> "battery" to "540×1200"
             ram >= 16 && cores >= 8 -> "perf" to "720×1600"
             else -> "balanced" to "540×1200"
         }
+        val res = app.getSharedPreferences("vmengine", android.content.Context.MODE_PRIVATE)
+            .getString("display_size", null)?.takeIf { it in Catalog.resolutions } ?: adaptiveRes
         val vm = VmConfig(
             id = repo.newId(), name = "Android 13", engine = Catalog.MODERN, romId = if (importedRom.value != null) "a13import" else selectedRom().id,
             preset = preset, res = res,

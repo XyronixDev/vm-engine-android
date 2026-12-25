@@ -143,7 +143,7 @@ fun TransferScreen(vm: AppViewModel, nav: NavHostController, id: String) {
                             Text(a.name, style = ui(Nb.T14, 500), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(sizeText(a.sizeBytes), style = mono(Nb.T11))
                         }
-                        if (done) PillButton("Copied", Nb.Surface, Nb.Accent) {}
+                        if (done) Text("Copied ✓", style = ui(Nb.T13, 600, Nb.Green), modifier = Modifier.padding(horizontal = 8.dp))
                         else PillButton("Copy") { vm.copyApp(v.id, a) }
                     }
                 }

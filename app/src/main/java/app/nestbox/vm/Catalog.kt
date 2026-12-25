@@ -97,7 +97,7 @@ object Catalog {
         Preset("max", "Max", 8, 6, 90, "8 cores · 6 GB cap · up to 90 fps · runs hot"),
     )
 
-    val resolutions = listOf("540×1200", "720×1600", "900×2000", "1080×2400")
+    val resolutions = listOf("540×1200", "720×1600", "1080×2400")
 
     val places = listOf(
         Place("Real location", "device GPS", null, null),

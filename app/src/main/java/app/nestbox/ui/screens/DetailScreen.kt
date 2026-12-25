@@ -143,6 +143,7 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
                 val pick = when (k) { "Preset" -> "preset"; "Display" -> "display"; "Refresh rate" -> "fps"; else -> null }
                 InfoRow(icon, k, titleWeight = 400, onClick = pick?.let { { picking = it } }) {
                     Text(value, style = mono(Nb.T12, 400, if (pick != null) Nb.Accent else Nb.Text2))
+                    if (pick != null) Text("›", style = ui(Nb.T16, 400, Nb.Text3))
                 }
             }
         }
@@ -182,15 +183,15 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
                 Triple("60", "60 Hz", "Balanced"),
                 Triple("30", "30 Hz", "Lightest on CPU — pick this if it lags"),
             )
-            else -> Catalog.resolutions.map { Triple(it, it, when (it) { "540×1200" -> "Smooth (recommended)"; "720×1600" -> "Sharper, slower"; else -> "" }) }
+            else -> Catalog.resolutions.map { Triple(it, it, when (it) { "540×1200" -> "Smooth — recommended"; "720×1600" -> "Sharper"; else -> "Sharpest — slowest" }) }
         }
         val current = when (what) { "preset" -> v.preset; "fps" -> v.fps.toString(); else -> v.res }
         Dialog(onDismissRequest = { picking = null }) {
             Column(
-                Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(Nb.R24)).background(Nb.Bg).padding(20.dp),
+                Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(Nb.R24)).background(Nb.Bg).verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(when (what) { "preset" -> "Preset"; "fps" -> "Refresh rate / FPS"; else -> "Display" }, style = ui(Nb.T16, 600))
+                Text(when (what) { "preset" -> "Preset"; "fps" -> "Refresh rate / FPS"; else -> "Display Size (9:16)" }, style = ui(Nb.T16, 600))
                 if (st == VmStatus.Running || st == VmStatus.Booting) {
                     Text("Applies the next time this machine starts.", style = ui(Nb.T13, 400, Nb.Text2))
                 }
@@ -255,7 +256,7 @@ private fun MachinePreview(vm: AppViewModel, id: String, res: String, booting: B
     androidx.compose.runtime.LaunchedEffect(stamp, file.lastModified()) {
         bitmap = if (file.isFile) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
                 android.graphics.BitmapFactory.decodeFile(file.path, opts)?.asImageBitmap()
             }.getOrNull()
         } else null
@@ -264,7 +265,7 @@ private fun MachinePreview(vm: AppViewModel, id: String, res: String, booting: B
     val (w, h) = res.split('×', 'x').map { it.trim().toFloatOrNull() ?: 1f }.let { (it.getOrElse(0) { 9f }) to (it.getOrElse(1) { 16f }) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         Box(
-            Modifier.height(360.dp).aspectRatio(w / h).clip(RoundedCornerShape(Nb.R20)).background(Nb.BgDeep)
+            Modifier.height(300.dp).aspectRatio(w / h).clip(RoundedCornerShape(Nb.R20)).background(Nb.BgDeep)
                 .border(1.dp, Nb.Surface3, RoundedCornerShape(Nb.R20)),
             contentAlignment = Alignment.Center,
         ) {

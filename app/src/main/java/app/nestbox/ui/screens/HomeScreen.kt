@@ -1,9 +1,21 @@
 package app.nestbox.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,18 +28,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import app.nestbox.ui.AppViewModel
 import app.nestbox.ui.Routes
 import app.nestbox.ui.components.Bar
 import app.nestbox.ui.components.IconBtn
+import app.nestbox.ui.components.LogoMark
 import app.nestbox.ui.components.NbIcons
+import app.nestbox.ui.components.StatusDot
+import app.nestbox.ui.theme.Nb
+import app.nestbox.ui.theme.mono
+import app.nestbox.ui.theme.ui
+import app.nestbox.vm.Catalog
 import app.nestbox.vm.VmStatus
 
 fun statusLabel(s: VmStatus) = when (s) {
@@ -38,18 +52,17 @@ fun statusLabel(s: VmStatus) = when (s) {
 }
 
 fun statusColor(s: VmStatus) = when (s) {
-    VmStatus.Running -> Color(0xFF12B76A)
-    VmStatus.Booting -> Color(0xFFF79009)
-    VmStatus.Killed -> Color(0xFFF79009)
-    VmStatus.Stopped -> Color(0xFF9CA3AF)
+    VmStatus.Running -> Nb.Green
+    VmStatus.Booting -> Nb.Amber
+    VmStatus.Killed -> Nb.Amber
+    VmStatus.Stopped -> Nb.PoweredOff
 }
 
-private val Green = Color(0xFF12B76A)
-private val Ink = Color(0xFF111827)
-private val Sub = Color(0xFF6B7280)
-private val Line = Color(0xFFE5E7EB)
-
-/** X8-style clean English Select System screen: one real system, no dummy list. */
+/**
+ * VM Engine home: one premium dark theme (same Nb design system as every
+ * other screen), one real system card, display-size selector inline,
+ * Start / Enter / Restart / Power Off. No dummy buttons.
+ */
 @Composable
 fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
     val vms by vm.vms.collectAsStateWithLifecycle()
@@ -65,82 +78,86 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
     LaunchedEffect(Unit) { vm.refreshImportedRom(); vm.refreshRomState(); vm.refreshSlimAvailable() }
     val machine = vms.firstOrNull()
     val st = machine?.let { vm.status(it) }
+    val running = st == VmStatus.Running || st == VmStatus.Booting
 
-    Box(Modifier.fillMaxSize().background(Color.White)) {
+    Box(Modifier.fillMaxSize().background(Nb.Bg)) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 190.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 210.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("VM Engine", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Select System", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LogoMark(48.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("VM Engine", style = ui(Nb.T13, 600, Nb.Green))
+                    Text("Select System", style = ui(Nb.T28, 700, Nb.Text))
                 }
-                IconBtn(NbIcons.Settings, Sub) { nav.navigate(Routes.Settings) }
+                IconBtn(NbIcons.Settings, Nb.Text2) { nav.navigate(Routes.Settings) }
             }
-            Text("One rooted virtual machine. All features free.", color = Sub, fontSize = 14.sp)
+            Text("One rooted virtual machine. All features free.", style = ui(Nb.T14, 400, Nb.Text3))
 
             if (lastCrash != null) {
                 Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFEF3F2))
-                        .border(1.dp, Color(0xFFFECDCA), RoundedCornerShape(14.dp)).padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Nb.R20)).background(Nb.Surface)
+                        .border(1.dp, Nb.Red, RoundedCornerShape(Nb.R20)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("VM Engine crashed last time", color = Color(0xFFB42318), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(lastCrash!!, color = Sub, fontSize = 12.sp)
+                    Text("VM Engine crashed last time", style = ui(Nb.T15, 600, Nb.Red))
+                    Text(lastCrash!!, style = ui(Nb.T12, 400, Nb.Text3))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
-                            Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFB42318))
-                                .clickable { vm.shareCrashLog() }.padding(horizontal = 14.dp, vertical = 9.dp),
-                        ) { Text("Share crash log", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                            Modifier.clip(RoundedCornerShape(Nb.R12)).background(Nb.Red)
+                                .clickable { vm.shareCrashLog() }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        ) { Text("Share crash log", style = ui(Nb.T13, 600, Nb.Bg)) }
                         Box(
-                            Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, Line, RoundedCornerShape(10.dp))
-                                .clickable { vm.dismissCrash() }.padding(horizontal = 14.dp, vertical = 9.dp),
-                        ) { Text("Dismiss", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+                            Modifier.clip(RoundedCornerShape(Nb.R12)).border(1.dp, Nb.Outline, RoundedCornerShape(Nb.R12))
+                                .clickable { vm.dismissCrash() }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        ) { Text("Dismiss", style = ui(Nb.T13, 500, Nb.Text)) }
                     }
                 }
             }
 
-            // The one real ROM card
+            // The one real system card
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFF9FAFB))
-                    .border(1.5.dp, Green, RoundedCornerShape(16.dp)).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(Nb.R24)).background(Nb.Surface)
+                    .border(1.5.dp, Nb.Accent, RoundedCornerShape(Nb.R24)).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(48.dp).clip(CircleShape).background(Green), contentAlignment = Alignment.Center) {
-                        Text("13", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.size(54.dp).clip(CircleShape).background(Nb.Accent), contentAlignment = Alignment.Center) {
+                        Text("13", style = ui(Nb.T16, 700, Nb.OnAccent))
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             when {
                                 importedRom != null -> "Imported ROM"
                                 slimAvailable == true -> "Android 13.0.0 Slim"
                                 else -> "Android 13.0.0"
-                            }, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                            }, style = ui(Nb.T16, 600, Nb.Text),
                         )
                         Text(
                             importedRom?.let { "${it.name} / ${app.nestbox.engine.rom.RomStore.mb(it.bytes)}" }
                                 ?: if (slimAvailable == true) "v20260927 / 810 MB + Google core / arm64"
                                 else "v20260927 / 1.25 GB / arm64",
-                            color = Sub, fontSize = 13.sp,
+                            style = mono(Nb.T12, 400, Nb.Text3),
                         )
-                        Text(if (st != null) statusLabel(st) else "Not created yet", color = Green, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusDot(if (st != null) statusColor(st) else Nb.PoweredOff, 8.dp)
+                            Text(if (st != null) statusLabel(st) else "Not created yet", style = ui(Nb.T13, 500, Nb.Green))
+                        }
                     }
-                    Box(Modifier.size(22.dp).clip(CircleShape).border(2.dp, Green, CircleShape).background(Green))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Root ON", "Google Play", "Max refresh").forEach {
-                        Box(Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFECFDF3)).padding(horizontal = 10.dp, vertical = 5.dp)) {
-                            Text(it, color = Color(0xFF067647), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Box(Modifier.clip(RoundedCornerShape(Nb.RPill)).background(Nb.AccentContainer).padding(horizontal = 11.dp, vertical = 6.dp)) {
+                            Text(it, style = ui(Nb.T12, 600, Nb.Green))
                         }
                     }
                 }
                 if (!romState.downloaded) {
                     Box(
-                        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp))
-                            .border(1.dp, Green, RoundedCornerShape(12.dp))
+                        Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(Nb.R16))
+                            .border(1.5.dp, Nb.Accent, RoundedCornerShape(Nb.R16))
                             .clickable(enabled = !romState.downloading) { vm.downloadRom() },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -148,112 +165,147 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                             if (romState.downloading) "Downloading ${(romState.progress * 100).toInt()}%"
                             else if (slimAvailable == true) "Download Slim System (810 MB + core)"
                             else "Download System (1.25 GB)",
-                            color = Green, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            style = ui(Nb.T15, 600, Nb.Green),
                         )
                     }
                 }
                 Box(
-                    Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, Line, RoundedCornerShape(12.dp))
+                    Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(Nb.R16)).background(Nb.Surface2)
                         .clickable(enabled = !romState.downloading) { romPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                     contentAlignment = Alignment.Center,
-                ) {
-                    Text("Import ROM from Storage", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
+                ) { Text("Import ROM from Storage", style = ui(Nb.T15, 600, Nb.Text)) }
                 Text(
                     "One combined zip (system.img + vendor.img) or the system + vendor zips together. Verified before use; no download needed.",
-                    color = Sub, fontSize = 12.sp,
+                    style = ui(Nb.T12, 400, Nb.Text3).copy(lineHeight = Nb.T12 * 1.4),
                 )
                 if (romState.downloading || romState.label.isNotBlank()) {
-                    Bar(romState.progress.coerceIn(0f, 1f), Line, Green, 6.dp, 3.dp)
-                    if (romState.label.isNotBlank()) Text(romState.label, color = Sub, fontSize = 12.sp)
+                    Bar(romState.progress.coerceIn(0f, 1f), Nb.Surface3, Nb.Accent, 6.dp, 3.dp)
+                    if (romState.label.isNotBlank()) Text(romState.label, style = ui(Nb.T12, 400, Nb.Text3))
+                }
+            }
+
+            // Display size (9:16) — inline selector, always visible on Home.
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(Nb.R24)).background(Nb.Surface).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Display Size (9:16)", style = ui(Nb.T16, 600, Nb.Text))
+                Text(
+                    if (machine == null) "Pick a size, then Start System. Smaller is smoother."
+                    else if (running) "Applies on next restart. Smaller is smoother."
+                    else "Applies when the system starts. Smaller is smoother.",
+                    style = ui(Nb.T12, 400, Nb.Text3),
+                )
+                Catalog.resolutions.forEach { res ->
+                    val selected = (machine?.res ?: "540×1200") == res
+                    val label = when (res) {
+                        "540×1200" -> "Smooth — recommended"
+                        "720×1600" -> "Sharper"
+                        else -> "Sharpest — slowest"
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(Nb.R16))
+                            .background(if (selected) Nb.AccentContainer else Nb.Surface2)
+                            .border(1.5.dp, if (selected) Nb.Accent else Color.Transparent, RoundedCornerShape(Nb.R16))
+                            .clickable { vm.setDisplaySize(res) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier.size(22.dp).clip(CircleShape)
+                                .border(2.dp, if (selected) Nb.Accent else Nb.Outline, CircleShape)
+                                .background(if (selected) Nb.Accent else Color.Transparent),
+                            contentAlignment = Alignment.Center,
+                        ) { if (selected) Text("✓", style = ui(Nb.T12, 700, Nb.OnAccent)) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(res, style = mono(Nb.T15, 600, Nb.Text))
+                            Text(label, style = ui(Nb.T12, 400, Nb.Text3))
+                        }
+                    }
                 }
             }
 
             if (setupDone["processes"] != true) {
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF7E6))
-                        .clickable { nav.navigate(Routes.Setup) }.padding(14.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Nb.R20)).background(Nb.BannerBg)
+                        .clickable { nav.navigate(Routes.Setup) }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("One-time phone setup needed", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Tap to finish setup so the machine is not stopped.", color = Sub, fontSize = 13.sp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("One-time phone setup needed", style = ui(Nb.T15, 600, Nb.BannerFg))
+                        Text("Tap to finish setup so the machine is not stopped.", style = ui(Nb.T13, 400, Nb.BannerSub))
                     }
-                    Text("Fix ›", color = Color(0xFFB54708), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Fix ›", style = ui(Nb.T15, 600, Nb.BannerFg))
                 }
             }
 
             if (machine != null) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF9FAFB))
-                        .border(1.dp, Line, RoundedCornerShape(14.dp))
-                        .clickable { nav.navigate(Routes.detail(machine.id)) }.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Machine Settings", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Root Management · Test root · Display · Performance", color = Sub, fontSize = 13.sp)
-                    }
-                    Text("›", color = Sub, fontSize = 22.sp)
+                HomeRow("Machine Settings", "Root Management · Test root · Display · Performance") {
+                    nav.navigate(Routes.detail(machine.id))
                 }
-            }
-            if (machine != null) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF9FAFB))
-                        .border(1.dp, Line, RoundedCornerShape(14.dp))
-                        .clickable { nav.navigate(Routes.transfer(machine.id)) }.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Import App / Files", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Install APK · import files · Via Browser · Root Checker", color = Sub, fontSize = 13.sp)
-                    }
-                    Text("›", color = Sub, fontSize = 22.sp)
+                HomeRow("Import App / Files", "Install APK · import files · Via Browser · Root Checker") {
+                    nav.navigate(Routes.transfer(machine.id))
                 }
             }
             Text(
                 "Needs a 64-bit (arm64) phone with 4 GB RAM or more. First start downloads the system if needed (Wi-Fi recommended).",
-                color = Sub, fontSize = 12.sp,
+                style = ui(Nb.T12, 400, Nb.Text4).copy(lineHeight = Nb.T12 * 1.4),
             )
         }
+
         Column(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(20.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val running = st == VmStatus.Running || st == VmStatus.Booting
             if (running && machine != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
-                        Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0A9D2E))
+                        Modifier.weight(1f).height(58.dp).clip(RoundedCornerShape(Nb.R16)).background(Nb.Accent)
                             .clickable { nav.navigate(Routes.run(machine.id)) },
                         contentAlignment = Alignment.Center,
-                    ) { Text("Enter System", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                    ) { Text("Enter System", style = ui(Nb.T16, 700, Nb.OnAccent)) }
                     Box(
-                        Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF175CD3))
+                        Modifier.weight(1f).height(58.dp).clip(RoundedCornerShape(Nb.R16)).background(Nb.Surface3)
                             .clickable {
                                 vm.restart(machine.id)
                                 nav.navigate(Routes.run(machine.id))
                             },
                         contentAlignment = Alignment.Center,
-                    ) { Text("Restart System", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                    ) { Text("Restart System", style = ui(Nb.T16, 700, Nb.Text)) }
                 }
                 Box(
-                    Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(14.dp))
-                        .border(1.5.dp, Color(0xFFD92D20), RoundedCornerShape(14.dp))
+                    Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(Nb.R16))
+                        .border(1.5.dp, Nb.Red, RoundedCornerShape(Nb.R16))
                         .clickable { vm.powerOff(machine.id) },
                     contentAlignment = Alignment.Center,
-                ) { Text("Power Off", color = Color(0xFFD92D20), fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                ) { Text("Power Off", style = ui(Nb.T16, 700, Nb.Red)) }
             } else {
                 Box(
-                    Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0A9D2E))
+                    Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(Nb.R16)).background(Nb.Accent)
                         .clickable {
                             val id = vm.startSystem()
                             nav.navigate(Routes.run(id))
                         },
                     contentAlignment = Alignment.Center,
-                ) { Text("Start System", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                ) { Text("Start System", style = ui(Nb.T16, 700, Nb.OnAccent)) }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeRow(title: String, sub: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Nb.R20)).background(Nb.Surface)
+            .clickable(onClick = onClick).padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = ui(Nb.T16, 600, Nb.Text))
+            Text(sub, style = ui(Nb.T13, 400, Nb.Text3))
+        }
+        Text("›", style = ui(Nb.T24, 400, Nb.Text3))
     }
 }

@@ -63,9 +63,9 @@ fun Modifier.stripes(a: Color, b: Color, band: Dp): Modifier = drawBehind {
 /** 48×28 switch from the design: track accent / outline, knob on-accent / text-3. */
 @Composable
 fun NbToggle(on: Boolean) {
-    val track by animateColorAsState(if (on) Nb.Accent else Nb.ToggleOffTrack, tween(150), label = "track")
-    val knob by animateColorAsState(if (on) Nb.OnAccent else Nb.Text3, tween(150), label = "knob")
-    val x by animateDpAsState(if (on) 24.dp else 4.dp, tween(150), label = "x")
+    val track = if (on) Nb.Accent else Nb.ToggleOffTrack
+    val knob = if (on) Nb.OnAccent else Nb.Text3
+    val x = if (on) 24.dp else 4.dp
     Box(Modifier.size(48.dp, 28.dp).clip(RoundedCornerShape(20.dp)).background(track)) {
         Box(Modifier.offset(x = x, y = 4.dp).size(20.dp).clip(CircleShape).background(knob))
     }
@@ -287,3 +287,21 @@ fun Bar(fraction: Float, track: Color, fill: Color, height: Dp, radius: Dp) {
 
 @Composable
 fun HSpace(w: Dp) = Spacer(Modifier.width(w))
+
+/** App logo mark — same phone + play design as the launcher icon. */
+@Composable
+fun LogoMark(size: Dp = 44.dp) {
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(size * 0.28f))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Nb.AccentContainer, Nb.BgDeep))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(size * 0.52f, size * 0.72f).clip(RoundedCornerShape(size * 0.14f))
+                .border(2.dp, Nb.Accent, RoundedCornerShape(size * 0.14f)).background(Nb.BgDeep),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("▶", style = ui(Nb.T13, 700, Nb.Green))
+        }
+    }
+}
