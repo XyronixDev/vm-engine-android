@@ -12,14 +12,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack source zip and commit source tree
         run: |
-          if [ -f vm-engine-src-v121.zip ]; then
-            unzip -o -q vm-engine-src-v121.zip
+          if [ -f vm-engine-src-v130.zip ]; then
+            unzip -o -q vm-engine-src-v130.zip
             rm -f app/src/main/java/app/nestbox/ui/screens/WizardScreen.kt
-            rm vm-engine-src-v121.zip
+            rm vm-engine-src-v130.zip
             git config user.name "XyronixDev"
             git config user.email "ocord182@gmail.com"
             git add -A
-            git commit -m "VM Engine v1.2.1 source: Android 13 only, English, premium free, guest root [skip ci]" || true
+            git commit -m "VM Engine v1.3.0 source: Android 13 only, English, premium free, guest root [skip ci]" || true
             git push || true
           fi
           ls -la
@@ -56,6 +56,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" VMEngine-Android13-v1.2.1-ci.apk
-          gh release delete v1.2.1 --yes --cleanup-tag || true
-          gh release create v1.2.1 VMEngine-Android13-v1.2.1-ci.apk --title "VM Engine v1.2.1 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
+          cp "$APK" VMEngine-Android13-v1.3.0-ci.apk
+          gh release delete v1.3.0 --yes --cleanup-tag || true
+          gh release create v1.3.0 VMEngine-Android13-v1.3.0-ci.apk --title "VM Engine v1.3.0 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
