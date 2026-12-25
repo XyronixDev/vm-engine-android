@@ -18,8 +18,8 @@ android {
         // 28: legacy storage for the shared folder (/sdcard/Nestbox) and boot logs, and the engine may
         // run guest programs from app storage, which Android blocks for apps targeting 29+.
         targetSdk = 28
-        versionCode = 16
-        versionName = "1.4.4"
+        versionCode = 17
+        versionName = "1.4.5"
         ndk { abiFilters += "arm64-v8a" }
         // ./gradlew assembleDebug -Pstats: measurement build, with a tawcroot built by
         // EXTRA_CFLAGS="-DTAWCROOT_STATS -DTAWCROOT_FASTPATH=1" scripts/build_tawcroot.sh

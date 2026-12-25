@@ -787,11 +787,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** ROM zip imported from phone storage (real name/size), or null. */
-    private val _importedRom = MutableStateFlow<app.nestbox.engine.rom.RomStore.ImportedRom?>(null)
-    val importedRom: StateFlow<app.nestbox.engine.rom.RomStore.ImportedRom?> = _importedRom.asStateFlow()
+    private val _importedRom = MutableStateFlow<RomStore.ImportedRom?>(null)
+    val importedRom: StateFlow<RomStore.ImportedRom?> = _importedRom.asStateFlow()
 
     fun refreshImportedRom() {
-        _importedRom.value = app.nestbox.engine.rom.RomStore(app).importedRom()
+        _importedRom.value = RomStore(app).importedRom()
     }
 
     /** Import ROM zip(s) from storage: verified, progress shown, no download. */
@@ -800,7 +800,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _romState.value = RomState(downloading = true, label = "Importing ROM from storage")
         romJob = viewModelScope.launch {
             runCatching {
-                app.nestbox.engine.rom.RomStore(app).importRom(uris) { p, label ->
+                RomStore(app).importRom(uris) { p, label ->
                     _romState.value = RomState(downloading = true, progress = p, label = label)
                 }
             }.onSuccess { imp ->
