@@ -12,13 +12,20 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack source zip and commit source tree
         run: |
-          if [ -f vm-engine-src-v143.zip ]; then
+          if [ -f vm-engine-src-v144-20261225.zip ]; then
             echo "== FIRING PROOF: what CI actually received =="
-            sha256sum vm-engine-src-v143.zip
-            ls -l vm-engine-src-v143.zip
+            sha256sum vm-engine-src-v144-20261225.zip
+            EXPECTED_SHA="3a0e0304550a8251c3c3320a0034a6cdd51f7b5c70f5093d31681e0401ec5e38"
+            ACTUAL_SHA=$(sha256sum vm-engine-src-v144-20261225.zip | cut -d' ' -f1)
+            if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+              echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
+              exit 1
+            fi
+            echo "zip sha verified: $ACTUAL_SHA"
+            ls -l vm-engine-src-v144-20261225.zip
             rm -rf app scripts roms design docs
-            unzip -o -q vm-engine-src-v143.zip
-            rm vm-engine-src-v143.zip
+            unzip -o -q vm-engine-src-v144-20261225.zip
+            rm vm-engine-src-v144-20261225.zip
             echo "AppViewModel.kt line 111 (run #27 claimed nestbox.name here):"
             sed -n '111p' app/src/main/java/app/nestbox/ui/AppViewModel.kt
             grep -n "versionCode\|versionName" app/build.gradle.kts | head -3
@@ -26,8 +33,11 @@ jobs:
             git config user.name "XyronixDev"
             git config user.email "ocord182@gmail.com"
             git add -A
-            git commit -m "VM Engine v1.4.3 source: Android 13 only, English, premium free, guest root [skip ci]" || true
+            git commit -m "VM Engine v1.4.4 source: Android 13 only, English, premium free, guest root [skip ci]" || true
             git push || true
+          else
+            echo "::error::uploaded zip mismatch: vm-engine-src-v144-20261225.zip not found in repo root - refusing to compile stale source"
+            exit 1
           fi
           ls -la
       - uses: actions/setup-java@v4
@@ -63,11 +73,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" VMEngine-Android13-v1.4.3-ci.apk
-          gh release delete v1.4.3 --yes --cleanup-tag || true
-          gh release create v1.4.3 VMEngine-Android13-v1.4.3-ci.apk --title "VM Engine v1.4.3 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
+          cp "$APK" VMEngine-Android13-v1.4.4-ci.apk
+          gh release delete v1.4.4 --yes --cleanup-tag || true
+          gh release create v1.4.4 VMEngine-Android13-v1.4.4-ci.apk --title "VM Engine v1.4.4 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
   slim-core:
-    # v1.4.3: slim failure must never block the APK or the user. The app
+    # v1.4.4: slim failure must never block the APK or the user. The app
     # only shows the Slim card when the overlay release actually exists.
     continue-on-error: true
     runs-on: ubuntu-latest
@@ -75,10 +85,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack source zip (script lives in it)
         run: |
-          if [ -f vm-engine-src-v143.zip ]; then
+          if [ -f vm-engine-src-v144-20261225.zip ]; then
             echo "== FIRING PROOF: slim-core source =="
-            sha256sum vm-engine-src-v143.zip
-            unzip -o -q vm-engine-src-v143.zip scripts/make_core_overlay.sh
+            sha256sum vm-engine-src-v144-20261225.zip
+            EXPECTED_SHA="3a0e0304550a8251c3c3320a0034a6cdd51f7b5c70f5093d31681e0401ec5e38"
+            ACTUAL_SHA=$(sha256sum vm-engine-src-v144-20261225.zip | cut -d' ' -f1)
+            if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+              echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
+              exit 1
+            fi
+            unzip -o -q vm-engine-src-v144-20261225.zip scripts/make_core_overlay.sh
           fi
           ls -l scripts/make_core_overlay.sh
           sha256sum scripts/make_core_overlay.sh
