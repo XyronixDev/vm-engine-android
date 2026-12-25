@@ -12,14 +12,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack source zip and commit source tree
         run: |
-          if [ -f vm-engine-src-v142.zip ]; then
+          if [ -f vm-engine-src-v143.zip ]; then
+            echo "== FIRING PROOF: what CI actually received =="
+            sha256sum vm-engine-src-v143.zip
+            ls -l vm-engine-src-v143.zip
             rm -rf app scripts roms design docs
-            unzip -o -q vm-engine-src-v142.zip
-            rm vm-engine-src-v142.zip
+            unzip -o -q vm-engine-src-v143.zip
+            rm vm-engine-src-v143.zip
+            echo "AppViewModel.kt line 111 (run #27 claimed nestbox.name here):"
+            sed -n '111p' app/src/main/java/app/nestbox/ui/AppViewModel.kt
+            grep -n "versionCode\|versionName" app/build.gradle.kts | head -3
+            echo "== END FIRING PROOF =="
             git config user.name "XyronixDev"
             git config user.email "ocord182@gmail.com"
             git add -A
-            git commit -m "VM Engine v1.4.2 source: Android 13 only, English, premium free, guest root [skip ci]" || true
+            git commit -m "VM Engine v1.4.3 source: Android 13 only, English, premium free, guest root [skip ci]" || true
             git push || true
           fi
           ls -la
@@ -56,17 +63,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" VMEngine-Android13-v1.4.2-ci.apk
-          gh release delete v1.4.2 --yes --cleanup-tag || true
-          gh release create v1.4.2 VMEngine-Android13-v1.4.2-ci.apk --title "VM Engine v1.4.2 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
+          cp "$APK" VMEngine-Android13-v1.4.3-ci.apk
+          gh release delete v1.4.3 --yes --cleanup-tag || true
+          gh release create v1.4.3 VMEngine-Android13-v1.4.3-ci.apk --title "VM Engine v1.4.3 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
   slim-core:
+    # v1.4.3: slim failure must never block the APK or the user. The app
+    # only shows the Slim card when the overlay release actually exists.
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Unpack source zip (script lives in it)
         run: |
-          if [ -f vm-engine-src-v142.zip ]; then unzip -o -q vm-engine-src-v142.zip scripts/make_core_overlay.sh; fi
+          if [ -f vm-engine-src-v143.zip ]; then
+            echo "== FIRING PROOF: slim-core source =="
+            sha256sum vm-engine-src-v143.zip
+            unzip -o -q vm-engine-src-v143.zip scripts/make_core_overlay.sh
+          fi
           ls -l scripts/make_core_overlay.sh
+          sha256sum scripts/make_core_overlay.sh
       - name: Build core Google overlay from official GAPPS image
         run: bash scripts/make_core_overlay.sh /tmp/core-overlay
       - name: Publish overlay release (once; keeps SHA stable)
