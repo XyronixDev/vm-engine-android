@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import app.nestbox.ui.AppViewModel
@@ -55,7 +57,11 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
     val romState by vm.romState.collectAsStateWithLifecycle()
     val setupDone by vm.setupDone.collectAsStateWithLifecycle()
     val lastCrash by vm.lastCrash.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.refreshRomState() }
+    val importedRom by vm.importedRom.collectAsStateWithLifecycle()
+    val romPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.importRom(uris)
+    }
+    LaunchedEffect(Unit) { vm.refreshImportedRom(); vm.refreshRomState() }
     val machine = vms.firstOrNull()
     val st = machine?.let { vm.status(it) }
 
@@ -106,14 +112,14 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                         Text("13", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Android 13.0.0", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text("v20260927 / 1.25 GB / arm64", color = Sub, fontSize = 13.sp)
+                        Text(if (importedRom != null) "Imported ROM" else "Android 13.0.0 Slim", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text(importedRom?.let { "${it.name} / ${app.nestbox.engine.rom.RomStore.mb(it.bytes)}" } ?: "v20260927 / 810 MB + Google core / arm64", color = Sub, fontSize = 13.sp)
                         Text(if (st != null) statusLabel(st) else "Not created yet", color = Green, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                     Box(Modifier.size(22.dp).clip(CircleShape).border(2.dp, Green, CircleShape).background(Green))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Root ON", "Google Play", "Smooth 540×1200").forEach {
+                    listOf("Root ON", "Google Play", "Max refresh").forEach {
                         Box(Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFECFDF3)).padding(horizontal = 10.dp, vertical = 5.dp)) {
                             Text(it, color = Color(0xFF067647), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
@@ -127,11 +133,23 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            if (romState.downloading) "Downloading ${(romState.progress * 100).toInt()}%" else "Download System (1.25 GB)",
+                            if (romState.downloading) "Downloading ${(romState.progress * 100).toInt()}%" else "Download Slim System (810 MB + core)",
                             color = Green, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
+                Box(
+                    Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, Line, RoundedCornerShape(12.dp))
+                        .clickable(enabled = !romState.downloading) { romPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Import ROM from Storage", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text(
+                    "One combined zip (system.img + vendor.img) or the system + vendor zips together. Verified before use; no download needed.",
+                    color = Sub, fontSize = 12.sp,
+                )
                 if (romState.downloading || romState.label.isNotBlank()) {
                     Bar(romState.progress.coerceIn(0f, 1f), Line, Green, 6.dp, 3.dp)
                     if (romState.label.isNotBlank()) Text(romState.label, color = Sub, fontSize = 12.sp)
@@ -162,6 +180,20 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                     Column(Modifier.weight(1f)) {
                         Text("Machine Settings", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Text("Root Management · Test root · Display · Performance", color = Sub, fontSize = 13.sp)
+                    }
+                    Text("›", color = Sub, fontSize = 22.sp)
+                }
+            }
+            if (machine != null) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF9FAFB))
+                        .border(1.dp, Line, RoundedCornerShape(14.dp))
+                        .clickable { nav.navigate(Routes.transfer(machine.id)) }.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Import App / Files", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Install APK · import files · Via Browser · Root Checker", color = Sub, fontSize = 13.sp)
                     }
                     Text("›", color = Sub, fontSize = 22.sp)
                 }

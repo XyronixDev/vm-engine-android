@@ -71,7 +71,7 @@ class VmRepository(private val context: Context) {
      * machine on first Start System.
      */
     private fun primaryOnly(list: List<VmConfig>): List<VmConfig> =
-        list.filter { it.romId == "a13gapps" }.take(1)
+        list.filter { it.romId in setOf("a13gapps", "a13slim", "a13import") }.take(1)
 
     /** Twoyi's fixed rootfs path, its loader link and boot log, from the Classic mode. */
     private fun removeClassicLeftovers() {

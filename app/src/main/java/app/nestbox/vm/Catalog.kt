@@ -8,8 +8,8 @@ object Catalog {
 
     sealed interface Source {
         data class File(val url: String, val sha256: String, val bytes: Long) : Source
-        data class Waydroid(val system: File, val vendor: File) : Source {
-            val bytes get() = system.bytes + vendor.bytes
+        data class Waydroid(val system: File, val vendor: File, val overlay: File? = null) : Source {
+            val bytes get() = system.bytes + vendor.bytes + (overlay?.bytes ?: 0)
         }
         data object Import : Source
     }
@@ -37,6 +37,34 @@ object Catalog {
     // NestBox's own tested default is this LineageOS 20 GAPPS image (their catalog
     // a13gapps, 1.2 GB); the Android 11 image was never an engine-tested image.
     val roms = listOf(
+        // v1.4.0 slim ROM: VANILLA system (733 MB) + core Google overlay
+        // (Play Store / GMS / GSF only, extracted from the GAPPS image) +
+        // same vendor. Total download is on the card, measured, not guessed.
+        Rom(
+            "a13slim", MODERN, "Android 13 Slim", "ROOT", "13 Slim",
+            "LineageOS 20 slim · Play Store · root (su) · 810 MB + Google core download", "810 MB + core",
+            Source.Waydroid(
+                Source.File(
+                    "$WAYDROID/system/lineage/waydroid_arm64_only/lineage-20.0-20260927-VANILLA-waydroid_arm64_only-system.zip/download",
+                    "a7806741ea8ca5be917d0c66b031d97a60abb7a95031ca5b35c40620b6273ccd", 733_009_660,
+                ),
+                Source.File(
+                    "$WAYDROID/vendor/waydroid_arm64_only/lineage-20.0-20260927-MAINLINE-waydroid_arm64_only-vendor.zip/download",
+                    "bd502c53ada5019e0fad3beb6feb248ce45c9ea500870f4725e0d12624baef0a", 77_357_342,
+                ),
+                Source.File(
+                    "https://github.com/XyronixDev/vm-engine-android/releases/download/v1.4.0-core/core-gapps-overlay.zip",
+                    "", 0,
+                ),
+            ),
+            gms = true, sdk = 33,
+        ),
+        // ROM zip imported from phone storage (Select System > Import ROM).
+        Rom(
+            "a13import", MODERN, "Imported ROM", "ROOT", "Imported",
+            "Imported from storage · root (su)", "", Source.Import,
+            gms = true, sdk = 33, hidden = true,
+        ),
         Rom(
             "a13gapps", MODERN, "Android 13", "ROOT", "13 GApps",
             "LineageOS 20 · Play Store · root (su) · 1.25 GB download", "1.25 GB",

@@ -60,6 +60,7 @@ class ModernEngine(
     private var viewH = 0
     private var watchdog: Job? = null
     private var usedGpu = false
+    private var lastFps = 60
     private var gpuRetried = false
     private var attempt = 0
     private val gpuPrefs by lazy { context.getSharedPreferences("engine", Context.MODE_PRIVATE) }
@@ -84,6 +85,18 @@ class ModernEngine(
         val dir = guestDir(vm.id)
         if (File(dir, "system.img").isFile) return@withContext
         val rom = Catalog.rom(vm.romId)
+        if (vm.romId == "a13import") {
+            // ROM imported from phone storage: already verified at import time
+            // (zip readable, system/vendor images inside, SHA-256 stored).
+            val imp = roms.importedRom() ?: throw IOException("Imported ROM not found — import it again from Select System")
+            val d = roms.importedDir()
+            if (imp.combined) {
+                unpackCombined(File(d, "combined.zip"), dir) { p, t -> onProgress(0.3f + p * 0.7f, t) }
+            } else {
+                unpackWaydroid(rom, File(d, "system.zip"), File(d, "vendor.zip"), dir) { p, t -> onProgress(0.3f + p * 0.7f, t) }
+            }
+            return@withContext
+        }
         if (rom.source is Catalog.Source.Waydroid) {
             val (system, vendor) = roms.ensureWaydroid(rom) { p, t -> onProgress(p * 0.7f, t) }
             unpackWaydroid(rom, system, vendor, dir) { p, t -> onProgress(0.7f + p * 0.3f, t) }
@@ -118,6 +131,28 @@ class ModernEngine(
         File(dir, "manifest.json").writeText(
             """{"kind":"waydroid","name":"${rom.name}","androidVersion":"${GuestProps.release(rom.sdk)}","apiLevel":${rom.sdk}}""" + "\n"
         )
+    }
+
+    /** One combined imported zip holding system.img + vendor.img. */
+    private fun unpackCombined(zipFile: File, dir: File, progress: (Float, String) -> Unit) {
+        dir.mkdirs()
+        java.util.zip.ZipFile(zipFile).use { zip ->
+            val wanted = listOf("vendor.img", "system.img").map { name ->
+                val e = zip.entries().asSequence().firstOrNull { !it.isDirectory && it.name.substringAfterLast('/') == name }
+                    ?: throw IOException("Imported ROM has no $name")
+                name to e
+            }
+            val need = wanted.sumOf { it.second.size }
+            checkSpace(dir, need)
+            var done = 0L
+            for ((name, entry) in wanted) {
+                extractEntry(zip, entry, File(dir, name), null) { n ->
+                    done += n
+                    progress(done.toFloat() / need, "Unpacking $name · ${RomStore.mb(done)} / ${RomStore.mb(need)}")
+                }
+            }
+        }
+        File(dir, "manifest.json").writeText("{\"kind\":\"imported\",\"name\":\"Imported ROM\"}\n")
     }
 
     private fun checkSpace(dir: File, need: Long) {
@@ -214,16 +249,22 @@ class ModernEngine(
                 val dm = context.getSystemService(android.hardware.display.DisplayManager::class.java)
                 val maxHz = dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.supportedModes
                     ?.maxOfOrNull { it.refreshRate.toInt() } ?: 60
+                // Refresh rate: user picker (30/60/90/120), 0 = host maximum.
+                // Guest refresh and host presentation use the SAME rate
+                // (frame pacing match, no tearing from a rate mismatch).
+                // Honest limit: on software rendering a higher rate is more
+                // CPU work per second; real smoothness needs the GPU path.
+                val wantFps = if (vm.fps > 0) vm.fps else maxHz
                 pr.copy(
                     cores = pr.cores.coerceAtMost(Runtime.getRuntime().availableProcessors()),
                     ramGb = pr.ramGb.coerceAtMost((host.ramGb / 2).coerceAtLeast(2)),
-                    fps = pr.fps.coerceAtMost(maxHz.coerceAtLeast(60)),
-                )
+                    fps = wantFps.coerceIn(30, maxHz.coerceAtLeast(60)),
+                ).also { lastFps = it.fps }
             }
             val (w, h) = vm.res.split('×', 'x').map { it.trim().toInt() }.let { it[0] to it[1] }
             val dm = context.resources.displayMetrics
             val dpi = (dm.densityDpi * w / dm.widthPixels.coerceAtLeast(1)).coerceIn(160, 640)
-            line("[vmengine] boot ${w}x$h @ ${p.fps}", 0.45f)
+            line("[vmengine] boot ${w}x$h @ ${p.fps} Hz (guest refresh = host presentation)", 0.45f)
             // The rootfs only exists after the first boot extracts it, so this applies from the second boot.
             // NestBox's engine build applies these on every start, from the first boot.
             val rom = Catalog.rom(vm.romId)
@@ -237,7 +278,7 @@ class ModernEngine(
             if (!retry) runCatching {
                 File(guestDir(vm.id), "smooth-status.txt").readText().trim()
             }.getOrNull()?.takeIf { it.isNotBlank() }?.let { line(it.take(200), 0.46f) }
-            GuestProps.writeOverlay(guestDir(vm.id), rom, settings.lowMemory, vm, context.applicationInfo.nativeLibraryDir, context.assets)
+            GuestProps.writeOverlay(guestDir(vm.id), rom, settings.lowMemory, vm, context.applicationInfo.nativeLibraryDir, context.assets, File(context.filesDir, "roms/${rom.id}-overlay"))
             // Firing proof for the 64-bit-only fix: helper rewrites this during prepare.
             File(guestDir(vm.id), "nb64-status.txt").delete()
             if (vm.root) line("[vmengine] root on (su)", 0.46f)
@@ -471,7 +512,7 @@ class ModernEngine(
         val v = vm ?: throw IOException("The machine is not running")
         vm = v.copy(spoof = spoof)
         // Device identity and the rest apply from the next start.
-        GuestProps.writeOverlay(guestDir(vmId), Catalog.rom(v.romId), settings.lowMemory, vm!!, context.applicationInfo.nativeLibraryDir, context.assets)
+        GuestProps.writeOverlay(guestDir(vmId), Catalog.rom(v.romId), settings.lowMemory, vm!!, context.applicationInfo.nativeLibraryDir, context.assets, File(context.filesDir, "roms/${v.romId}-overlay"))
         if (state.value !is VmState.Running) return@runCatching
         val out = sh(Spoof.liveCommands(spoof).joinToString(" && "), 20_000)
         if (!exitOk(out)) throw IOException(out.lineSequence().drop(1).lastOrNull { it.isNotBlank() } ?: "The guest refused the region settings")
@@ -714,7 +755,7 @@ class ModernEngine(
         // Smooth): mismatched pacing showed as double-text tearing/ghosting
         // in the v1.1.1 phone video. Set on every open, not just the first,
         // so a preset change cannot leave a stale rate behind.
-        VineRuntime.setDisplayFrameRate(display, Catalog.preset(v.preset).fps)
+        VineRuntime.setDisplayFrameRate(display, lastFps)
         VineRuntime.attachSurface(display, s)
         VineRuntime.startRendering(display)
     }

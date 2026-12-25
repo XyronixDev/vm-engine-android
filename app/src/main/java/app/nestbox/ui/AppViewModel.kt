@@ -86,6 +86,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _states = MutableStateFlow<Map<String, VmState>>(emptyMap())
     val states: StateFlow<Map<String, VmState>> = _states.asStateFlow()
     private val watched = mutableSetOf<String>()
+    /** Machines whose auto-install already ran this boot (no install loop). */
+    private val autoInstallDone = mutableSetOf<String>()
 
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
@@ -111,6 +113,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _copied = MutableStateFlow<Set<String>>(emptySet())
     val copied: StateFlow<Set<String>> = _copied.asStateFlow()
     val clipboardSync = MutableStateFlow(true)
+
+    private val _importStatus = MutableStateFlow<String?>(null)
+    /** Last import/install result, shown on the Transfer screen (firing proof). */
+    val importStatus: StateFlow<String?> = _importStatus.asStateFlow()
 
     private val _sharedFiles = MutableStateFlow<List<SharedFile>>(emptyList())
     /** The newest files in the shared folder (/sdcard/Nestbox). */
@@ -149,11 +155,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             engine.state(id).collect { st ->
                 _states.update { it + (id to st) }
                 when (st) {
-                    VmState.Running -> repo.update(id) { it.copy(lastStatus = VmStatus.Running, lastSeenMs = null) }
+                    VmState.Running -> {
+                        repo.update(id) { it.copy(lastStatus = VmStatus.Running, lastSeenMs = null) }
+                        if (autoInstallDone.add(id)) autoInstallApps(id)
+                    }
                     is VmState.Killed -> repo.update(id) {
                         it.copy(lastStatus = VmStatus.Killed, lastSeenMs = st.lastSeenMs ?: it.lastSeenMs ?: System.currentTimeMillis())
                     }
-                    else -> Unit
+                    else -> autoInstallDone.remove(id)
                 }
             }
         }
@@ -399,6 +408,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Preset (cores, memory cap, fps) and resolution are read when the machine starts. */
+    fun setFps(id: String, fps: Int) {
+        repo.update(id) { it.copy(fps = fps) }
+        showToast(if (fps == 0) "Refresh rate: phone maximum (next start)" else "Refresh rate: $fps Hz (next start)")
+    }
+
     fun setPreset(id: String, preset: String) = changeHardware(id) { it.copy(preset = preset) }
 
     fun setResolution(id: String, res: String) = changeHardware(id) { it.copy(res = res) }
@@ -501,15 +515,209 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Records an import/install result on screen and in /sdcard/VMEngine/logs/import.log. */
+    private fun importLog(line: String) {
+        _importStatus.value = line
+        runCatching {
+            val dir = File(SharedFolder.hostDir(), "logs"); dir.mkdirs()
+            File(dir, "import.log").appendText(
+                SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + " [vmengine] " + line + "\n")
+        }
+    }
+
+    /** Copies picked files into the shared folder: guest sees them at /sdcard/Host/Imported. */
+    fun importFiles(vmId: String, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            importLog("Importing ${uris.size} file(s)…")
+            val result = withContext(Dispatchers.IO) { runCatching {
+                val dir = File(SharedFolder.hostDir(), "Imported"); dir.mkdirs()
+                val names = uris.map { uri ->
+                    val name = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "file"
+                    val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        File(dir, safe).outputStream().use { input.copyTo(it) }
+                    } ?: throw java.io.IOException("Could not read $name")
+                    safe
+                }
+                names
+            } }
+            result.onSuccess {
+                importLog("Imported ${it.size} file(s) to guest /sdcard/Host/Imported: ${it.joinToString()}")
+                showToast("Files imported into the machine")
+                refreshShared(vmId)
+            }.onFailure {
+                importLog("Import failed: " + (it.message ?: "unknown error"))
+                showToast("Import failed" + reason(it))
+            }
+        }
+    }
+
+    /**
+     * Via Browser from its official direct APK (res.viayoo.com, linked from the
+     * developer's own GitHub tuyafeng/Via). Downloaded at tap time, never bundled,
+     * then installed into the guest with the same pm install path as any APK.
+     */
+    fun installViaBrowser(vmId: String) {
+        viewModelScope.launch {
+            importLog("Downloading Via Browser from official site (res.viayoo.com)…")
+            val file = withContext(Dispatchers.IO) { runCatching {
+                val out = File(app.cacheDir, "via-release.apk")
+                val conn = java.net.URL("https://res.viayoo.com/v1/via-release.apk")
+                    .openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 20_000; conn.readTimeout = 60_000
+                conn.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+                if (out.length() < 100_000) throw java.io.IOException("Download too small (${out.length()} bytes)")
+                out
+            } }
+            file.onFailure {
+                importLog("Via Browser download failed: " + (it.message ?: "unknown error"))
+                showToast("Via download failed" + reason(it))
+            }.onSuccess { apk ->
+                importLog("Via Browser downloaded (${apk.length() / 1024} KB), installing in guest…")
+                engine.installApk(vmId, listOf(apk))
+                    .onSuccess { importLog("Via Browser installed in guest: Success"); showToast("Via Browser installed") }
+                    .onFailure {
+                        importLog("Via Browser install failed: " + (it.message ?: "unknown error"))
+                        showToast("Via install failed" + reason(it))
+                    }
+                withContext(Dispatchers.IO) { apk.delete() }
+            }
+        }
+    }
+
+    /**
+     * Root Checker (com.joeykrim.rootcheck) has no official direct APK — Play Store
+     * only — so open its Play Store page inside the guest for a one-tap install.
+     */
+    fun openRootCheckerInPlayStore(vmId: String) {
+        viewModelScope.launch {
+            importLog("Opening Root Checker in guest Play Store…")
+            engine.guestShell(vmId,
+                "am start -a android.intent.action.VIEW -d 'market://details?id=com.joeykrim.rootcheck'")
+                .onSuccess { importLog("Root Checker Play Store page opened in guest"); showToast("Play Store opened in the machine") }
+                .onFailure {
+                    importLog("Could not open Play Store in guest: " + (it.message ?: "unknown error"))
+                    showToast("Start the machine first")
+                }
+        }
+    }
+
+
+    /**
+     * Auto-install on every VM start (once per boot, no loop):
+     * 1. Every APK the user put in /sdcard/VMEngine/AutoInstall that is not
+     *    already installed in the guest (this is where Ashok's own MT Manager
+     *    file goes — a MOD APK is never bundled/redistributed by us).
+     * 2. Built-in guest apps from official sources only: Via Browser
+     *    (res.viayoo.com) and Magisk manager (official GitHub release,
+     *    SHA-256 verified). Magisk here is only the manager app; real root
+     *    in this machine is our su, not Magisk root.
+     * 3. Root Checker has no official direct APK (Play Store only), so it
+     *    auto-installs from the AutoInstall folder if present, else the log
+     *    says so plainly instead of faking it.
+     * Every app logs installed / already installed / failed with the reason.
+     */
+    private fun autoInstallApps(vmId: String) {
+        viewModelScope.launch {
+            runCatching {
+                val dir = File(SharedFolder.hostDir(), "AutoInstall"); dir.mkdirs()
+                importLog("Auto-install check: Via, Root Checker, Magisk + AutoInstall folder")
+                val installed = guestPackages(vmId)
+                // 1) User APKs in /sdcard/VMEngine/AutoInstall
+                val prefs = app.getSharedPreferences("autoinstall", android.content.Context.MODE_PRIVATE)
+                dir.listFiles { f -> f.isFile && f.name.endsWith(".apk", true) }
+                    ?.sortedBy { it.name.lowercase() }?.forEach { apk ->
+                        val pkg = runCatching {
+                            app.packageManager.getPackageArchiveInfo(apk.path, 0)?.packageName
+                        }.getOrNull()
+                        val sig = "$vmId:${apk.name}:${apk.length()}:${apk.lastModified()}"
+                        when {
+                            pkg != null && pkg in installed ->
+                                importLog("Auto-install ${apk.name}: already installed ($pkg)")
+                            prefs.getString(sig, null) == "failed" ->
+                                importLog("Auto-install ${apk.name}: skipped, failed before (file unchanged)")
+                            else -> engine.installApk(vmId, listOf(apk))
+                                .onSuccess {
+                                    prefs.edit().putString(sig, "done").apply()
+                                    importLog("Auto-install ${apk.name}: installed" + (pkg?.let { " ($it)" } ?: ""))
+                                }
+                                .onFailure {
+                                    prefs.edit().putString(sig, "failed").apply()
+                                    importLog("Auto-install ${apk.name}: failed - " + (it.message ?: "unknown error"))
+                                }
+                        }
+                    }
+                // 2) Built-ins from official sources
+                val now = guestPackages(vmId)
+                autoInstallOfficial(vmId, now, "Via Browser", "mark.via.gp",
+                    "https://res.viayoo.com/v1/via-release.apk", null)
+                autoInstallOfficial(vmId, now, "Magisk", "com.topjohnwu.magisk",
+                    "https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk",
+                    "89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7")
+                if ("com.joeykrim.rootcheck" in guestPackages(vmId)) {
+                    importLog("Auto-install Root Checker: already installed (com.joeykrim.rootcheck)")
+                } else {
+                    importLog("Auto-install Root Checker: not installed - no official direct APK " +
+                        "(Play Store only). Put its APK in /sdcard/VMEngine/AutoInstall or install " +
+                        "it once from the guest Play Store; after that it stays.")
+                }
+                importLog("Auto-install check done")
+            }.onFailure { importLog("Auto-install check failed: " + (it.message ?: "unknown error")) }
+        }
+    }
+
+    private suspend fun guestPackages(vmId: String): Set<String> =
+        engine.guestShell(vmId, "pm list packages").getOrNull()
+            ?.lineSequence()?.mapNotNull { it.trim().removePrefix("package:").takeIf { p -> p.isNotBlank() } }
+            ?.toSet() ?: emptySet()
+
+    private suspend fun autoInstallOfficial(
+        vmId: String, installed: Set<String>, name: String, pkg: String, url: String, sha256: String?,
+    ) {
+        if (pkg in installed) { importLog("Auto-install $name: already installed ($pkg)"); return }
+        val file = withContext(Dispatchers.IO) { runCatching {
+            val out = File(app.cacheDir, "autoinstall-$pkg.apk")
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 20_000; conn.readTimeout = 120_000
+            conn.instanceFollowRedirects = true
+            conn.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+            if (out.length() < 100_000) throw java.io.IOException("Download too small (${out.length()} bytes)")
+            if (sha256 != null) {
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                out.inputStream().use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+                }
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (actual != sha256) throw java.io.IOException("SHA-256 mismatch, download rejected")
+            }
+            out
+        } }
+        file.onFailure { importLog("Auto-install $name: failed - " + (it.message ?: "unknown error")) }
+            .onSuccess { apk ->
+                engine.installApk(vmId, listOf(apk))
+                    .onSuccess { importLog("Auto-install $name: installed ($pkg)") }
+                    .onFailure { importLog("Auto-install $name: failed - " + (it.message ?: "unknown error")) }
+                withContext(Dispatchers.IO) { apk.delete() }
+            }
+    }
+
     fun copyApp(vmId: String, a: HostApp) {
         val key = vmId + a.pkg
         if (key in _copied.value) return
         val vmName = repo.get(vmId)?.name ?: return
         viewModelScope.launch {
+            importLog("Installing ${a.name} in guest…")
             engine.installApk(vmId, a.apks).onSuccess {
                 _copied.update { it + key }
+                importLog("${a.name} installed in guest: Success")
                 showToast("${a.name} installed in $vmName")
-            }.onFailure { showToast("Could not install ${a.name}" + reason(it)) }
+            }.onFailure {
+                importLog("${a.name} install failed: " + (it.message ?: "unknown error"))
+                showToast("Could not install ${a.name}" + reason(it))
+            }
         }
     }
 
@@ -525,9 +733,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 cr.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
                 out to name.removeSuffix(".apk")
             }
+            importLog("Installing $name in guest…")
             engine.installApk(vmId, listOf(file))
-                .onSuccess { showToast("$name installed in $vmName") }
-                .onFailure { showToast("Could not install $name" + reason(it)) }
+                .onSuccess { importLog("$name installed in guest: Success"); showToast("$name installed in $vmName") }
+                .onFailure {
+                    importLog("$name install failed: " + (it.message ?: "unknown error"))
+                    showToast("Could not install $name" + reason(it))
+                }
             withContext(Dispatchers.IO) { file.delete() }
         }
     }
@@ -540,11 +752,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var romJob: Job? = null
 
     private fun romFilesPresent(): Boolean {
+        if (importedRom.value != null) return true
         val src = Catalog.roms.first().source as? Catalog.Source.Waydroid ?: return false
         val dir = File(app.filesDir, "roms")
         fun zipName(u: String) = u.removeSuffix("/download").substringAfterLast('/')
         val s = File(dir, zipName(src.system.url)); val v = File(dir, zipName(src.vendor.url))
-        return s.length() == src.system.bytes && v.length() == src.vendor.bytes
+        val ov = src.overlay?.let { File(dir, zipName(it.url)).length() == it.bytes } ?: true
+        return s.length() == src.system.bytes && v.length() == src.vendor.bytes && ov
+    }
+
+    /** ROM zip imported from phone storage (real name/size), or null. */
+    private val _importedRom = MutableStateFlow<app.nestbox.engine.rom.RomStore.ImportedRom?>(null)
+    val importedRom: StateFlow<app.nestbox.engine.rom.RomStore.ImportedRom?> = _importedRom.asStateFlow()
+
+    fun refreshImportedRom() {
+        _importedRom.value = app.nestbox.engine.rom.RomStore(app).importedRom()
+    }
+
+    /** Import ROM zip(s) from storage: verified, progress shown, no download. */
+    fun importRom(uris: List<Uri>) {
+        if (romJob?.isActive == true) return
+        _romState.value = RomState(downloading = true, label = "Importing ROM from storage")
+        romJob = viewModelScope.launch {
+            runCatching {
+                app.nestbox.engine.rom.RomStore(app).importRom(uris) { p, label ->
+                    _romState.value = RomState(downloading = true, progress = p, label = label)
+                }
+            }.onSuccess { imp ->
+                _importedRom.value = imp
+                _romState.value = RomState(downloaded = true, progress = 1f, label = "Imported ${imp.name}")
+                showToast("ROM imported: ${imp.name}")
+            }.onFailure {
+                _romState.value = RomState(downloaded = romFilesPresent(), label = it.message ?: "Import failed")
+                showToast("ROM import failed")
+            }
+        }
     }
 
     fun refreshRomState() {
@@ -554,14 +796,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Real download with progress; interrupted downloads resume from .part ranges. */
     fun downloadRom() {
         if (romJob?.isActive == true) return
-        if (romFilesPresent()) { refreshRomState(); showToast("Android 13 is already downloaded"); return }
+        if (romFilesPresent()) { refreshRomState(); showToast("System is already on the phone"); return }
         _romState.value = RomState(downloading = true, label = "Starting download")
         romJob = viewModelScope.launch {
             runCatching { RomStore(app).ensureWaydroid(Catalog.roms.first()) { p, label ->
                 _romState.value = RomState(downloading = true, progress = p, label = label)
             } }.onSuccess {
                 _romState.value = RomState(downloaded = true, progress = 1f, label = "Downloaded")
-                showToast("Android 13 downloaded")
+                showToast("Android 13 Slim downloaded")
             }.onFailure {
                 _romState.value = RomState(downloaded = romFilesPresent(), label = it.message ?: "Download failed")
                 showToast("Download failed · tap Download to resume")
@@ -577,7 +819,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * primary machine any more (see VmRepository.primaryOnly).
      */
     fun startSystem(): String {
-        val existing = repo.vms.value.firstOrNull { it.romId == "a13gapps" }
+        val existing = repo.vms.value.firstOrNull { it.romId in setOf("a13gapps", "a13slim", "a13import") }
         if (existing != null) {
             // v1.1.0 gave 12 GB phones Performance; this phone class boots smoother on Smooth.
             if (existing.preset == "perf" && host.ramGb < 16) setPreset(existing.id, "balanced")
@@ -602,7 +844,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             else -> "balanced" to "540×1200"
         }
         val vm = VmConfig(
-            id = repo.newId(), name = "Android 13", engine = Catalog.MODERN, romId = "a13gapps",
+            id = repo.newId(), name = "Android 13", engine = Catalog.MODERN, romId = if (importedRom.value != null) "a13import" else "a13slim",
             preset = preset, res = res,
             root = true, xposed = false, gms = true, keepAlive = true, shared = true,
         )

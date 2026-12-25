@@ -136,10 +136,11 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
                 listOf(
                     Triple(NbIcons.preset(p.id), "Preset", p.name),
                     Triple(NbIcons.Memory, "CPU · memory cap", "${p.cores} cores · ${p.ramGb} GB"),
-                    Triple(NbIcons.AspectRatio, "Display", "${v.res} · ${p.fps} fps"),
+                    Triple(NbIcons.AspectRatio, "Display", v.res),
+                    Triple(NbIcons.AspectRatio, "Refresh rate", if (v.fps == 0) "Phone maximum" else "${v.fps} Hz"),
                 )
             ) { (icon, k, value) ->
-                val pick = when (k) { "Preset" -> "preset"; "Display" -> "display"; else -> null }
+                val pick = when (k) { "Preset" -> "preset"; "Display" -> "display"; "Refresh rate" -> "fps"; else -> null }
                 InfoRow(icon, k, titleWeight = 400, onClick = pick?.let { { picking = it } }) {
                     Text(value, style = mono(Nb.T12, 400, if (pick != null) Nb.Accent else Nb.Text2))
                 }
@@ -172,15 +173,24 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
     }
 
     picking?.let { what ->
-        val options = if (what == "preset") Catalog.presets.map { Triple(it.id, it.name, it.sub) }
-        else Catalog.resolutions.map { Triple(it, it, when (it) { "540×1200" -> "Smooth (recommended)"; "720×1600" -> "Sharper, slower"; else -> "" }) }
-        val current = if (what == "preset") v.preset else v.res
+        val options = when (what) {
+            "preset" -> Catalog.presets.map { Triple(it.id, it.name, it.sub) }
+            "fps" -> listOf(
+                Triple("0", "Phone maximum", "60/90/120 Hz — matches your phone, smoothest"),
+                Triple("120", "120 Hz", "Only if your phone supports it"),
+                Triple("90", "90 Hz", "High refresh"),
+                Triple("60", "60 Hz", "Balanced"),
+                Triple("30", "30 Hz", "Lightest on CPU — pick this if it lags"),
+            )
+            else -> Catalog.resolutions.map { Triple(it, it, when (it) { "540×1200" -> "Smooth (recommended)"; "720×1600" -> "Sharper, slower"; else -> "" }) }
+        }
+        val current = when (what) { "preset" -> v.preset; "fps" -> v.fps.toString(); else -> v.res }
         Dialog(onDismissRequest = { picking = null }) {
             Column(
                 Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(Nb.R24)).background(Nb.Bg).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(if (what == "preset") "Preset" else "Display", style = ui(Nb.T16, 600))
+                Text(when (what) { "preset" -> "Preset"; "fps" -> "Refresh rate / FPS"; else -> "Display" }, style = ui(Nb.T16, 600))
                 if (st == VmStatus.Running || st == VmStatus.Booting) {
                     Text("Applies the next time this machine starts.", style = ui(Nb.T13, 400, Nb.Text2))
                 }
@@ -190,7 +200,11 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
                         titleWeight = if (id == current) 600 else 400,
                         titleColor = if (id == current) Nb.Accent else Nb.Text,
                         onClick = {
-                            if (what == "preset") vm.setPreset(v.id, id) else vm.setResolution(v.id, id)
+                            when (what) {
+                                "preset" -> vm.setPreset(v.id, id)
+                                "fps" -> vm.setFps(v.id, id.toInt())
+                                else -> vm.setResolution(v.id, id)
+                            }
                             picking = null
                         },
                     )
@@ -254,8 +268,9 @@ private fun MachinePreview(vm: AppViewModel, id: String, res: String, booting: B
                 .border(1.dp, Nb.Surface3, RoundedCornerShape(Nb.R20)),
             contentAlignment = Alignment.Center,
         ) {
-            if (bitmap != null) {
-                androidx.compose.foundation.Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            val bmp = bitmap
+            if (bmp != null) {
+                androidx.compose.foundation.Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
                 Text(if (booting) "starting…" else "guest screen", style = mono(Nb.T11, 400, Nb.Text4))
             }

@@ -31,6 +31,8 @@ data class VmConfig(
     val importUri: String? = null,
     val preset: String,
     val res: String,
+    /** Guest refresh rate: 0 = host phone maximum (60/90/120), else 30/60/90/120. */
+    val fps: Int = 0,
     val root: Boolean,
     val xposed: Boolean,
     val gms: Boolean,

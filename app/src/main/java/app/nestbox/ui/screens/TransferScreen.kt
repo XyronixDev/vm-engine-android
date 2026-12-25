@@ -65,6 +65,10 @@ fun TransferScreen(vm: AppViewModel, nav: NavHostController, id: String) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.installApkFrom(v.id, uri)
     }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.importFiles(v.id, uris)
+    }
+    val importStatus by vm.importStatus.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadHostApps() }
     LaunchedEffect(tab) { if (tab == "files") vm.refreshShared(v.id) }
 
@@ -73,7 +77,41 @@ fun TransferScreen(vm: AppViewModel, nav: NavHostController, id: String) {
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        BackBar(title = "Transfer", trailing = v.name) { nav.popBackStack() }
+        BackBar(title = "Import App / Files", trailing = v.name) { nav.popBackStack() }
+        if (importStatus != null) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(Nb.R20)).background(Nb.Surface).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("Import status", style = ui(Nb.T12, 400, Nb.Text3))
+                Text(importStatus!!, style = ui(Nb.T13, 500, Nb.Text))
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Guest apps", style = ui(Nb.T14, 600), modifier = Modifier.padding(horizontal = 4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(Nb.R20)).background(Nb.Accent)
+                        .clickable { vm.installViaBrowser(v.id) },
+                    contentAlignment = Alignment.Center,
+                ) { Text("Install Via Browser", style = ui(Nb.T14, 600, Nb.OnAccent)) }
+                Box(
+                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(Nb.R20)).background(Nb.Surface)
+                        .clickable { vm.openRootCheckerInPlayStore(v.id) },
+                    contentAlignment = Alignment.Center,
+                ) { Text("Root Checker (Play Store)", style = ui(Nb.T14, 600, Nb.Text)) }
+            }
+            Text(
+                "On every start the machine auto-installs Via Browser and Magisk (official sources) " +
+                    "plus every APK you put in /sdcard/VMEngine/AutoInstall - put your own MT Manager " +
+                    "or Root Checker APK there and it installs itself on boot. Magisk here is only the " +
+                    "manager app; real root in this machine is the built-in su, not Magisk root. " +
+                    "Root Checker is Play Store only, so its Play Store page opens inside the machine. " +
+                    "Machine must be running.",
+                style = ui(Nb.T12_5, 400, Nb.Text3).copy(lineHeight = Nb.T12_5 * 1.45),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Nb.RPill)).background(Nb.Surface).padding(4.dp)) {
             listOf("apps" to "Apps", "files" to "Files").forEach { (k, label) ->
                 val on = tab == k
@@ -136,6 +174,15 @@ fun TransferScreen(vm: AppViewModel, nav: NavHostController, id: String) {
                     Text("Phone  /sdcard/VMEngine", style = mono(Nb.T13, 400, Nb.Text))
                     Text("Guest  /sdcard/Host", style = mono(Nb.T13, 400, Nb.Text))
                 }
+                Box(
+                    Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(Nb.R20)).background(Nb.Accent)
+                        .clickable { filePicker.launch(arrayOf("*/*")) },
+                    contentAlignment = Alignment.Center,
+                ) { Text("Import files from phone", style = ui(Nb.T14, 600, Nb.OnAccent)) }
+                Text(
+                    "Files land in guest /sdcard/Host/Imported.",
+                    style = ui(Nb.T12_5, 400, Nb.Text3), modifier = Modifier.padding(horizontal = 4.dp),
+                )
                 if (shared.isNotEmpty()) CardRows(shared) { f ->
                     val icon = when (f.icon) { "image" -> NbIcons.Image; "zip" -> NbIcons.Zip; else -> NbIcons.Text }
                     Row(

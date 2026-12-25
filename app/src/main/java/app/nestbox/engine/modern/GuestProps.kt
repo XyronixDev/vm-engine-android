@@ -47,7 +47,7 @@ object GuestProps {
      * Settings > Apps can enable them again), and one compile pass so apps stop starting
      * interpreted. The compile job runs in the background for a few minutes.
      */
-    const val TUNED_VERSION = "3"
+    const val TUNED_VERSION = "4"
     val FIRST_BOOT_SHELL: String = (
         // Software rendering: window/transition animations off (less to draw, feels
         // instant), in-app animator at half speed.
@@ -64,6 +64,25 @@ object GuestProps {
                 "org.lineageos.aperture", "com.android.egg", "com.android.traceur", "com.android.dreams.basic",
                 "com.android.dreams.phototable", "com.android.wallpaper.livepicker", "com.android.bips",
                 "com.android.bookmarkprovider", "com.android.emergency",
+                // v1.3.2 debloat (user order: only system + Play Store + Settings
+                // + Via + Root Checker). Reversible pm disable-user; user-installed
+                // apps are never touched. Kept: launcher, SystemUI, Settings,
+                // DocumentsUI (file picker), package installer, telephony/contacts/
+                // dialer, clock, calculator, camera provider, GMS/GSF/Vending.
+                "org.lineageos.jelly", "org.lineageos.twelve", "com.android.gallery3d",
+                "com.android.calendar", "com.android.email", "com.android.messaging",
+                "com.android.music", "com.android.quicksearchbox",
+                "com.google.android.youtube", "com.google.android.gm",
+                "com.google.android.apps.maps", "com.google.android.apps.photos",
+                "com.google.android.apps.docs", "com.google.android.apps.tachyon",
+                "com.google.android.apps.wellbeing", "com.google.android.apps.youtube.music",
+                "com.google.android.videos", "com.google.android.apps.magazines",
+                "com.google.android.apps.books", "com.google.android.apps.podcasts",
+                "com.google.android.apps.subscriptions.red", "com.google.android.apps.turbo",
+                "com.google.android.apps.restore", "com.google.android.apps.googleassistant",
+                "com.google.android.apps.messaging", "com.google.android.apps.nbu.files",
+                "com.google.android.apps.recorder", "com.google.android.apps.wallpaper",
+                "com.google.android.apps.bard", "com.google.android.apps.gemini",
             ).map { "pm disable-user --user 0 $it >/dev/null 2>&1" } +
             // Heavy GMS background components that Play Store does not need:
             // ads + measurement + feedback. Core GMS/GSF/Vending stay enabled,
@@ -91,7 +110,7 @@ object GuestProps {
      */
     fun writeOverlay(
         guest: File, rom: app.nestbox.vm.Catalog.Rom, lowMemory: Boolean, vm: VmConfig, libDir: String,
-        assets: android.content.res.AssetManager,
+        assets: android.content.res.AssetManager, overlayDir: File? = null,
     ) {
         guest.mkdirs()
         val props = (if (lowMemory) LOW_MEMORY else emptyList()) + rom.props + Spoof.bootProps(vm.spoof)
@@ -105,6 +124,9 @@ object GuestProps {
         files.deleteRecursively()
         // assets/guest/<rom id>/ mirrors the guest: files a ROM needs on top of its images
         if (assets.list("guest/${rom.id}").orEmpty().isNotEmpty()) copyAssetTree(assets, "guest/${rom.id}", files)
+        // Slim ROM core Google overlay (downloaded, SHA-verified, extracted by
+        // RomStore): mirrors the guest tree, e.g. product/priv-app/Phonesky.
+        if (overlayDir != null && overlayDir.isDirectory) copyTree(overlayDir, files)
         val nbsu = File(libDir, "libnbsu.so")
         if (nbsu.isFile) {
             // nb-runas lets NestBox's own root commands run as another user (location as shell).
@@ -122,6 +144,18 @@ object GuestProps {
 
     private const val SU = "/system/xbin/su"
     private const val NL = "\n"
+
+    /** Copies a downloaded overlay tree into [dst]; bin/ files 0755, others 0644. */
+    private fun copyTree(src: File, dst: File) {
+        src.walkTopDown().forEach { f ->
+            if (f.isFile && f.name != ".done") {
+                val out = File(dst, f.relativeTo(src).path)
+                out.parentFile?.mkdirs()
+                f.copyTo(out, overwrite = true)
+                Os.chmod(out.path, if ("/bin/" in out.path) 0b111_101_101 else 0b110_100_100)
+            }
+        }
+    }
 
     /** Copies an asset folder into [dst]; files under a bin/ folder get 0755, others 0644. */
     private fun copyAssetTree(assets: android.content.res.AssetManager, path: String, dst: File) {

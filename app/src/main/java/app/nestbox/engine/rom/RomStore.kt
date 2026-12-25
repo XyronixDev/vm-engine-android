@@ -74,8 +74,151 @@ class RomStore(private val context: Context) {
             val share = src.system.bytes.toFloat() / src.bytes
             val system = ensureFile(src.system, File(dir, zipName(src.system.url)), "Downloading system") { p, t -> progress(p * share, t) }
             val vendor = ensureFile(src.vendor, File(dir, zipName(src.vendor.url)), "Downloading vendor") { p, t -> progress(share + p * (1 - share), t) }
+            // Slim ROM: core Google overlay zip, SHA-verified like the images,
+            // extracted once to roms/<romId>-overlay (mirrors the guest tree).
+            src.overlay?.let { ov ->
+                val zip = ensureOverlay(ov) { p, t -> progress(p, t) }
+                val outDir = File(dir, rom.id + "-overlay")
+                if (!File(outDir, ".done").isFile) {
+                    val tmp = File(dir, rom.id + "-overlay.tmp").apply { deleteRecursively(); mkdirs() }
+                    java.util.zip.ZipFile(zip).use { z ->
+                        val entries = z.entries().asSequence().toList().filter { !it.isDirectory }
+                        if (entries.isEmpty()) throw IOException("Google core overlay is empty")
+                        var done = 0L; val total = entries.sumOf { it.size }.coerceAtLeast(1)
+                        for (e in entries) {
+                            val out = File(tmp, e.name)
+                            if (!out.canonicalPath.startsWith(tmp.canonicalPath)) throw IOException("Bad overlay entry ${e.name}")
+                            out.parentFile?.mkdirs()
+                            z.getInputStream(e).use { i -> out.outputStream().use { i.copyTo(it) } }
+                            done += e.size
+                            progress(done.toFloat() / total, "Unpacking Google core · ${mb(done)} / ${mb(total)}")
+                        }
+                    }
+                    outDir.deleteRecursively()
+                    if (!tmp.renameTo(outDir)) throw IOException("Could not save Google core overlay")
+                    File(outDir, ".done").writeText("1")
+                }
+            }
             system to vendor
         }
+
+    /**
+     * Core Google overlay: built in CI from the official GAPPS image and
+     * published with a .sha256 beside it in the same GitHub release. The zip
+     * is verified against that SHA before use; a mismatch deletes it.
+     */
+    private suspend fun ensureOverlay(ov: Catalog.Source.File, progress: (Float, String) -> Unit): File {
+        val out = File(dir, zipName(ov.url))
+        val shaFile = File(dir, zipName(ov.url) + ".sha256")
+        if (out.isFile && shaFile.isFile) {
+            val want = shaFile.readText().trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+            if (want.isNotEmpty() && sha256(out).equals(want, true)) return out
+            out.delete(); shaFile.delete()
+        }
+        val shaText = connect(ov.url + ".sha256", 0).inputStream.bufferedReader().use { it.readText() }
+        val want = shaText.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        if (want.length != 64) throw IOException("Google core checksum file is damaged")
+        download(ov.copy(sha256 = want, bytes = 0), out, "Downloading Google core", progress)
+        shaFile.writeText(shaText)
+        return out
+    }
+
+    data class ImportedRom(val name: String, val bytes: Long, val sha256: String, val combined: Boolean)
+
+    fun importedDir() = File(dir, "imported")
+
+    fun importedRom(): ImportedRom? = runCatching {
+        val meta = File(importedDir(), "meta.txt").readLines()
+        ImportedRom(meta[0], meta[1].toLong(), meta[2], meta[3] == "1")
+    }.getOrNull()?.takeIf {
+        val d = importedDir()
+        if (it.combined) File(d, "combined.zip").isFile
+        else File(d, "system.zip").isFile && File(d, "vendor.zip").isFile
+    }
+
+    /**
+     * Import a ROM from phone storage: either ONE combined zip holding
+     * system.img + vendor.img, or TWO Waydroid zips (system + vendor, each
+     * holding one .img). Every file is copied with progress, opened as a zip
+     * and checked for a real .img inside before anything is kept; a bad or
+     * corrupt zip leaves nothing half-installed. SHA-256 is computed and
+     * stored with the real name/size for the card.
+     */
+    suspend fun importRom(uris: List<Uri>, progress: (Float, String) -> Unit): ImportedRom =
+        withContext(Dispatchers.IO) {
+            if (uris.isEmpty() || uris.size > 2) throw IOException("Choose one combined ROM zip, or the system and vendor zips together")
+            val tmp = File(dir, "imported.tmp").apply { deleteRecursively(); mkdirs() }
+            try {
+                val copied = uris.mapIndexed { i, uri ->
+                    val name = displayName(uri) ?: "rom-${i + 1}.zip"
+                    val out = File(tmp, "part$i.zip")
+                    val size = runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: -1L
+                    (context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read $name")).use { input ->
+                        out.outputStream().use { os -> copy(input, os, 0, size, "Importing $name", progress) }
+                    }
+                    if (out.length() < 1_000_000) throw IOException("$name is too small to be a ROM zip")
+                    Triple(name, out, sha256(out))
+                }
+                fun imgEntries(f: File): List<String> = runCatching {
+                    java.util.zip.ZipFile(f).use { z -> z.entries().asSequence().toList().filter { !it.isDirectory && it.name.endsWith(".img") }.map { it.name } }
+                }.getOrElse { throw IOException("${f.name} is not a readable zip (corrupt?)") }
+                val dest = importedDir()
+                val result: ImportedRom
+                if (copied.size == 1) {
+                    val (name, f, sha) = copied[0]
+                    val imgs = imgEntries(f)
+                    val hasSystem = imgs.any { it.substringAfterLast('/') == "system.img" }
+                    val hasVendor = imgs.any { it.substringAfterLast('/') == "vendor.img" }
+                    when {
+                        hasSystem && hasVendor -> {
+                            val bytes = f.length()
+                            f.renameTo(File(tmp, "combined.zip"))
+                            result = ImportedRom(name, bytes, sha, combined = true)
+                        }
+                        imgs.size == 1 -> throw IOException(
+                            "This zip has only one image. Import the system and vendor zips together, or one combined zip with system.img + vendor.img")
+                        else -> throw IOException("No system.img / vendor.img inside $name — not a VM ROM zip")
+                    }
+                } else {
+                    var system: Triple<String, File, String>? = null
+                    var vendor: Triple<String, File, String>? = null
+                    for (c in copied) {
+                        val imgs = imgEntries(c.second)
+                        if (imgs.isEmpty()) throw IOException("No .img inside ${c.first} — not a VM ROM zip")
+                        val lower = (c.first + " " + imgs.joinToString(" ")).lowercase()
+                        when {
+                            "vendor" in lower -> vendor = c
+                            "system" in lower -> system = c
+                            system == null -> system = c
+                            else -> vendor = c
+                        }
+                    }
+                    val sys = system ?: throw IOException("System zip not found in the chosen files")
+                    val ven = vendor ?: throw IOException("Vendor zip not found in the chosen files")
+                    val bytes = sys.second.length() + ven.second.length()
+                    sys.second.renameTo(File(tmp, "system.zip"))
+                    ven.second.renameTo(File(tmp, "vendor.zip"))
+                    result = ImportedRom(
+                        sys.first + " + " + ven.first,
+                        bytes,
+                        sys.third, combined = false,
+                    )
+                }
+                File(tmp, "meta.txt").writeText("${result.name}\n${result.bytes}\n${result.sha256}\n${if (result.combined) 1 else 0}\n")
+                dest.deleteRecursively()
+                if (!tmp.renameTo(dest)) throw IOException("Could not save the imported ROM")
+                progress(1f, "Imported ${result.name} · ${mb(result.bytes)}")
+                result
+            } catch (e: Exception) {
+                tmp.deleteRecursively()
+                throw e
+            }
+        }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
 
     /** "…/lineage-…-vendor.zip/download" -> "lineage-…-vendor.zip": systems sharing a vendor share its download. */
     private fun zipName(url: String) = url.removeSuffix("/download").substringAfterLast('/')
@@ -89,7 +232,7 @@ class RomStore(private val context: Context) {
 
     private suspend fun download(src: Catalog.Source.File, out: File, label: String, progress: (Float, String) -> Unit) {
         val part = File(out.path + ".part")
-        if (src.bytes < PARALLEL_MIN || !parallelDownload(src, part, label, progress)) {
+        if (src.bytes <= 0 || src.bytes < PARALLEL_MIN || !parallelDownload(src, part, label, progress)) {
             File(part.path + ".seg").delete()
             val conn = open(src.url, part.length())
             val resumed = conn.responseCode == HttpURLConnection.HTTP_PARTIAL
