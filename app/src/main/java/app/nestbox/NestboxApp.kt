@@ -26,6 +26,9 @@ class NestboxApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Crash recorder first, in every process: a host crash while the guest
+        // runs must leave a reason behind, not just "keeps stopping".
+        CrashLog.install(this)
         if (!isUiProcess) return
         Notifications.ensureChannels(this)
         host = HostInfo(this)

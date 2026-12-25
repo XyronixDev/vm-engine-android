@@ -104,10 +104,13 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
             MachinePreview(vm, v.id, v.res, st == VmStatus.Booting)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton("Enter", Modifier.weight(1f), NbIcons.OpenInFull) { nav.navigate(Routes.run(v.id)) }
-                SecondaryButton("Power off", NbIcons.Power) {
-                    vm.stop(v.id)
-                    vm.showToast("Machine powered off")
+                SecondaryButton("Restart System", NbIcons.RestartAlt) {
+                    vm.restart(v.id)
+                    nav.navigate(Routes.run(v.id))
                 }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton("Power Off", NbIcons.Power) { vm.powerOff(v.id) }
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -232,8 +235,16 @@ private fun MachinePreview(vm: AppViewModel, id: String, res: String, booting: B
     val frames by vm.frames.collectAsStateWithLifecycle()
     val stamp = frames[id] ?: 0L
     val file = vm.lastFrameFile(id)
-    val bitmap = remember(stamp, file.lastModified()) {
-        if (file.isFile) runCatching { android.graphics.BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull() else null
+    // Sampled decode on a background thread: the preview must never make the
+    // host hold a full-size guest frame while the guest is eating RAM.
+    var bitmap by remember(stamp, file.lastModified()) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    androidx.compose.runtime.LaunchedEffect(stamp, file.lastModified()) {
+        bitmap = if (file.isFile) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+                android.graphics.BitmapFactory.decodeFile(file.path, opts)?.asImageBitmap()
+            }.getOrNull()
+        } else null
     }
     val health by remember(id) { vm.health(id) }.collectAsStateWithLifecycle(null)
     val (w, h) = res.split('×', 'x').map { it.trim().toFloatOrNull() ?: 1f }.let { (it.getOrElse(0) { 9f }) to (it.getOrElse(1) { 16f }) }

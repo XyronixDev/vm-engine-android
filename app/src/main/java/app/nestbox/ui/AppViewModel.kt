@@ -26,6 +26,7 @@ import android.provider.OpenableColumns
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.nestbox.CrashLog
 import app.nestbox.NestboxApp
 import app.nestbox.host.HostInfo
 import app.nestbox.engine.VmState
@@ -123,7 +124,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             while (true) {
                 _hostTemp.value = host.tempC()
-                delay(3000)
+                delay(10_000)
             }
         }
         // Machines that were running when the app last closed: reattach, or learn HyperOS killed them.
@@ -187,8 +188,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 val f = lastFrameFile(id)
                 f.parentFile?.mkdirs()
+                // Preview only: shrink before encoding so the host never holds
+                // a full-size guest frame while the guest is eating RAM.
+                val small = if (bmp.width > 360) {
+                    Bitmap.createScaledBitmap(bmp, 360, (bmp.height * 360 / bmp.width).coerceAtLeast(1), true)
+                } else bmp
                 val tmp = File(f.path + ".tmp")
-                tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+                tmp.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 72, it) }
+                if (small !== bmp) small.recycle()
                 tmp.renameTo(f)
                 _frames.update { it + (id to System.currentTimeMillis()) }
             }
@@ -295,6 +302,67 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             engine.stop(id)
             repo.update(id) { it.copy(lastStatus = VmStatus.Stopped) }
+        }
+    }
+
+    /** Power Off: same stop, named the way the buttons say it. */
+    fun powerOff(id: String) {
+        stop(id)
+        showToast("Powered off")
+    }
+
+    /**
+     * Restart System: really power the guest off, wait until its process is
+     * gone, then boot it again. A marker file makes the next boot log prove it:
+     * "[vmengine] restart requested: guest rebooting".
+     */
+    fun restart(id: String) {
+        val vm = repo.get(id) ?: return
+        viewModelScope.launch {
+            runCatching {
+                val marker = File(app.filesDir, "vms/$id/guest/restart-requested")
+                marker.parentFile?.mkdirs()
+                marker.writeText(System.currentTimeMillis().toString())
+            }
+            showToast("Restarting system…")
+            engine.stop(id)
+            repo.update(id) { it.copy(lastStatus = VmStatus.Stopped) }
+            // Wait for the machine process heartbeat to stop (max ~20s), then boot.
+            var waited = 0
+            while (waited < 40) {
+                val hb = Heartbeat.read(app, id)
+                if (hb == null || hb.stopped || !hb.fresh()) break
+                delay(500); waited++
+            }
+            delay(800)
+            val fresh = repo.get(id) ?: vm
+            try {
+                engine.start(fresh, null)
+            } catch (_: NoFreeSlotException) {
+                showToast("Machine is already starting")
+            }
+        }
+    }
+
+    // ---- Last crash (home banner + share)
+    private val _lastCrash = MutableStateFlow(CrashLog.summary(app))
+    val lastCrash: StateFlow<String?> = _lastCrash.asStateFlow()
+
+    fun dismissCrash() {
+        CrashLog.clear(app)
+        _lastCrash.value = null
+    }
+
+    fun shareCrashLog() {
+        val text = CrashLog.text(app)
+        if (text.isBlank()) return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "VM Engine crash log")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching {
+            app.startActivity(Intent.createChooser(send, "Share crash log").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 

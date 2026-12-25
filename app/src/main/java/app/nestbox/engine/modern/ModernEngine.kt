@@ -193,6 +193,13 @@ class ModernEngine(
         if (surface != null) this.surface = surface
         if (!retry) synchronized(log) { log.clear() }
         line("[vmengine] Modern engine · Wayondroid · ${vm.name}" + if (retry) " (software rendering retry)" else "", 0f)
+        if (!retry) {
+            val marker = File(guestDir(vm.id), "restart-requested")
+            if (marker.isFile) {
+                marker.delete()
+                line("[vmengine] restart requested: guest rebooting", 0f)
+            }
+        }
         try {
             prepare(vm) { p, t -> line(t, p * 0.4f) }
             line("[vmengine] starting rootless engine", 0.42f)

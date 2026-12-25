@@ -140,7 +140,7 @@ private fun ImmersiveMode() {
 /** Copies the guest's current frame (half size) for the machine card. */
 private fun captureFrame(view: SurfaceView?, done: (Bitmap?) -> Unit) {
     if (view == null || view.width <= 0 || view.height <= 0 || !view.holder.surface.isValid) return done(null)
-    val bmp = Bitmap.createBitmap(view.width / 2, view.height / 2, Bitmap.Config.ARGB_8888)
+    val bmp = Bitmap.createBitmap((view.width / 4).coerceAtLeast(1), (view.height / 4).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
     runCatching {
         PixelCopy.request(view, bmp, { r -> done(if (r == PixelCopy.SUCCESS) bmp else null) }, Handler(Looper.getMainLooper()))
     }.onFailure { done(null) }
@@ -206,10 +206,7 @@ private fun BootConsole(state: VmState, res: String, overSurface: Boolean, onMin
     val failed = state as? VmState.Failed
     val pct = (state as? VmState.Booting)?.pct ?: if (failed != null) 1f else 0f
     val lines = (state as? VmState.Booting)?.log ?: failed?.log.orEmpty()
-    val blink by rememberInfiniteTransition(label = "cursor").animateFloat(
-        1f, 0.25f, infiniteRepeatable(keyframes { durationMillis = 1000; 1f at 0; 0.25f at 500 }, RepeatMode.Restart),
-        label = "blink",
-    )
+    val blink = 1f // static cursor: host stays light while the guest boots
     Column(
         Modifier.fillMaxSize().background(if (overSurface) Nb.Console else Nb.Console).systemBarsPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),

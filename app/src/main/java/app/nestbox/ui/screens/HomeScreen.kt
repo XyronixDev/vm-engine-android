@@ -54,6 +54,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
     vm.states.collectAsStateWithLifecycle().value
     val romState by vm.romState.collectAsStateWithLifecycle()
     val setupDone by vm.setupDone.collectAsStateWithLifecycle()
+    val lastCrash by vm.lastCrash.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshRomState() }
     val machine = vms.firstOrNull()
     val st = machine?.let { vm.status(it) }
@@ -61,7 +62,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
     Box(Modifier.fillMaxSize().background(Color.White)) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 110.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 190.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -72,6 +73,27 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                 IconBtn(NbIcons.Settings, Sub) { nav.navigate(Routes.Settings) }
             }
             Text("One rooted virtual machine. All features free.", color = Sub, fontSize = 14.sp)
+
+            if (lastCrash != null) {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFEF3F2))
+                        .border(1.dp, Color(0xFFFECDCA), RoundedCornerShape(14.dp)).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("VM Engine crashed last time", color = Color(0xFFB42318), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(lastCrash!!, color = Sub, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFB42318))
+                                .clickable { vm.shareCrashLog() }.padding(horizontal = 14.dp, vertical = 9.dp),
+                        ) { Text("Share crash log", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        Box(
+                            Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, Line, RoundedCornerShape(10.dp))
+                                .clickable { vm.dismissCrash() }.padding(horizontal = 14.dp, vertical = 9.dp),
+                        ) { Text("Dismiss", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+                    }
+                }
+            }
 
             // The one real ROM card
             Column(
@@ -149,16 +171,43 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                 color = Sub, fontSize = 12.sp,
             )
         }
-        Box(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(20.dp).fillMaxWidth()
-                .height(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0A9D2E))
-                .clickable {
-                    val id = vm.startSystem()
-                    nav.navigate(Routes.run(id))
-                },
-            contentAlignment = Alignment.Center,
+        Column(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(20.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Start System", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            val running = st == VmStatus.Running || st == VmStatus.Booting
+            if (running && machine != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0A9D2E))
+                            .clickable { nav.navigate(Routes.run(machine.id)) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Enter System", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                    Box(
+                        Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF175CD3))
+                            .clickable {
+                                vm.restart(machine.id)
+                                nav.navigate(Routes.run(machine.id))
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Restart System", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                }
+                Box(
+                    Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(14.dp))
+                        .border(1.5.dp, Color(0xFFD92D20), RoundedCornerShape(14.dp))
+                        .clickable { vm.powerOff(machine.id) },
+                    contentAlignment = Alignment.Center,
+                ) { Text("Power Off", color = Color(0xFFD92D20), fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+            } else {
+                Box(
+                    Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0A9D2E))
+                        .clickable {
+                            val id = vm.startSystem()
+                            nav.navigate(Routes.run(id))
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { Text("Start System", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+            }
         }
     }
 }
