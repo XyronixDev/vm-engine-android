@@ -123,6 +123,26 @@ class RomStore(private val context: Context) {
         return out
     }
 
+    /**
+     * v1.4.3: is the slim core overlay actually published? The Slim card
+     * only shows when this is true; otherwise the app offers the full
+     * GAPPS system, so a missing/failed slim-core CI job can never leave
+     * the user with a download that 404s. HEAD on the .sha256 beside the
+     * overlay (small, same release); any error means "not published".
+     */
+    suspend fun overlayPublished(overlayUrl: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = URL(overlayUrl + ".sha256").openConnection() as HttpURLConnection
+            c.requestMethod = "HEAD"
+            c.instanceFollowRedirects = true
+            c.connectTimeout = 10_000
+            c.readTimeout = 10_000
+            val code = c.responseCode
+            c.disconnect()
+            code in 200..299
+        }.getOrDefault(false)
+    }
+
     data class ImportedRom(val name: String, val bytes: Long, val sha256: String, val combined: Boolean)
 
     fun importedDir() = File(dir, "imported")

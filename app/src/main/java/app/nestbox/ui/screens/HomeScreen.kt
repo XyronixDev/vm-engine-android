@@ -58,10 +58,11 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
     val setupDone by vm.setupDone.collectAsStateWithLifecycle()
     val lastCrash by vm.lastCrash.collectAsStateWithLifecycle()
     val importedRom by vm.importedRom.collectAsStateWithLifecycle()
+    val slimAvailable by vm.slimAvailable.collectAsStateWithLifecycle()
     val romPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.importRom(uris)
     }
-    LaunchedEffect(Unit) { vm.refreshImportedRom(); vm.refreshRomState() }
+    LaunchedEffect(Unit) { vm.refreshImportedRom(); vm.refreshRomState(); vm.refreshSlimAvailable() }
     val machine = vms.firstOrNull()
     val st = machine?.let { vm.status(it) }
 
@@ -112,8 +113,19 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                         Text("13", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(if (importedRom != null) "Imported ROM" else "Android 13.0.0 Slim", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text(importedRom?.let { "${it.name} / ${app.nestbox.engine.rom.RomStore.mb(it.bytes)}" } ?: "v20260927 / 810 MB + Google core / arm64", color = Sub, fontSize = 13.sp)
+                        Text(
+                            when {
+                                importedRom != null -> "Imported ROM"
+                                slimAvailable == true -> "Android 13.0.0 Slim"
+                                else -> "Android 13.0.0"
+                            }, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            importedRom?.let { "${it.name} / ${app.nestbox.engine.rom.RomStore.mb(it.bytes)}" }
+                                ?: if (slimAvailable == true) "v20260927 / 810 MB + Google core / arm64"
+                                else "v20260927 / 1.25 GB / arm64",
+                            color = Sub, fontSize = 13.sp,
+                        )
                         Text(if (st != null) statusLabel(st) else "Not created yet", color = Green, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                     Box(Modifier.size(22.dp).clip(CircleShape).border(2.dp, Green, CircleShape).background(Green))
@@ -133,7 +145,9 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            if (romState.downloading) "Downloading ${(romState.progress * 100).toInt()}%" else "Download Slim System (810 MB + core)",
+                            if (romState.downloading) "Downloading ${(romState.progress * 100).toInt()}%"
+                            else if (slimAvailable == true) "Download Slim System (810 MB + core)"
+                            else "Download System (1.25 GB)",
                             color = Green, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                         )
                     }

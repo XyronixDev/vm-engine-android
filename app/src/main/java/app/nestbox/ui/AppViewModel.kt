@@ -751,13 +751,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val romState: StateFlow<RomState> = _romState.asStateFlow()
     private var romJob: Job? = null
 
+    /**
+     * v1.4.3: Slim is offered only when its core overlay release really
+     * exists (checked over the network). Until/unless that check passes,
+     * the card, download and first machine all use the full GAPPS system —
+     * a failed slim-core CI job must never block the user.
+     * null = not checked yet (treated as unavailable).
+     */
+    private val _slimAvailable = MutableStateFlow<Boolean?>(null)
+    val slimAvailable: StateFlow<Boolean?> = _slimAvailable.asStateFlow()
+
+    fun refreshSlimAvailable() {
+        if (_slimAvailable.value == true) return
+        val ov = (Catalog.rom("a13slim").source as? Catalog.Source.Waydroid)?.overlay ?: return
+        viewModelScope.launch {
+            _slimAvailable.value = RomStore(app).overlayPublished(ov.url)
+            refreshRomState()
+        }
+    }
+
+    /** The ROM the card/download/start use right now. */
+    fun selectedRom(): Catalog.Rom =
+        if (_slimAvailable.value == true) Catalog.rom("a13slim") else Catalog.rom("a13gapps")
+
     private fun romFilesPresent(): Boolean {
         if (importedRom.value != null) return true
-        val src = Catalog.roms.first().source as? Catalog.Source.Waydroid ?: return false
+        val src = selectedRom().source as? Catalog.Source.Waydroid ?: return false
         val dir = File(app.filesDir, "roms")
         fun zipName(u: String) = u.removeSuffix("/download").substringAfterLast('/')
         val s = File(dir, zipName(src.system.url)); val v = File(dir, zipName(src.vendor.url))
-        val ov = src.overlay?.let { File(dir, zipName(it.url)).length() == it.bytes } ?: true
+        val ov = src.overlay?.let {
+            File(dir, selectedRom().id + "-overlay").isDirectory || File(dir, zipName(it.url)).length() > 0
+        } ?: true
         return s.length() == src.system.bytes && v.length() == src.vendor.bytes && ov
     }
 
@@ -799,11 +824,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (romFilesPresent()) { refreshRomState(); showToast("System is already on the phone"); return }
         _romState.value = RomState(downloading = true, label = "Starting download")
         romJob = viewModelScope.launch {
-            runCatching { RomStore(app).ensureWaydroid(Catalog.roms.first()) { p, label ->
+            runCatching { RomStore(app).ensureWaydroid(selectedRom()) { p, label ->
                 _romState.value = RomState(downloading = true, progress = p, label = label)
             } }.onSuccess {
                 _romState.value = RomState(downloaded = true, progress = 1f, label = "Downloaded")
-                showToast("Android 13 Slim downloaded")
+                showToast(selectedRom().name + " downloaded")
             }.onFailure {
                 _romState.value = RomState(downloaded = romFilesPresent(), label = it.message ?: "Download failed")
                 showToast("Download failed · tap Download to resume")
@@ -844,7 +869,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             else -> "balanced" to "540×1200"
         }
         val vm = VmConfig(
-            id = repo.newId(), name = "Android 13", engine = Catalog.MODERN, romId = if (importedRom.value != null) "a13import" else "a13slim",
+            id = repo.newId(), name = "Android 13", engine = Catalog.MODERN, romId = if (importedRom.value != null) "a13import" else selectedRom().id,
             preset = preset, res = res,
             root = true, xposed = false, gms = true, keepAlive = true, shared = true,
         )
