@@ -8,48 +8,53 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # v1.5.4: build ONLY from the uploaded zip, unpacked into a brand-new
+    # clean-build/ directory. The committed repo tree is never compiled
+    # (run #41 compiled some other tree: AppViewModel sha differed from
+    # local df7193b6... and line 1022 'name' does not exist in our file).
+    defaults:
+      run:
+        working-directory: clean-build
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack source zip and commit source tree
+      - name: Unpack source zip into clean directory (never committed tree)
+        working-directory: .
         run: |
-          if [ -f vm-engine-src-v153-20261225.zip ]; then
-            echo "== FIRING PROOF: what CI actually received =="
-            sha256sum vm-engine-src-v153-20261225.zip
-            EXPECTED_SHA="3e48f003e27875a16fab78759042f2427ba5cdfe87d3f388430a562ff3343d05"
-            ACTUAL_SHA=$(sha256sum vm-engine-src-v153-20261225.zip | cut -d' ' -f1)
-            if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-              echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
-              exit 1
-            fi
-            echo "zip sha verified: $ACTUAL_SHA"
-            ls -l vm-engine-src-v153-20261225.zip
-            rm -rf app scripts roms design docs
-            unzip -o -q vm-engine-src-v153-20261225.zip
-            rm vm-engine-src-v153-20261225.zip
-            echo "AppViewModel.kt line 111 (run #27 claimed nestbox.name here):"
-            sha256sum app/src/main/java/app/nestbox/ui/AppViewModel.kt
-            grep -n "\.name" app/src/main/java/app/nestbox/ui/AppViewModel.kt | tail -5
-            grep -n "versionCode\|versionName" app/build.gradle.kts | head -3
-            echo "== END FIRING PROOF =="
-            git config user.name "XyronixDev"
-            git config user.email "ocord182@gmail.com"
-            git add -A
-            git commit -m "VM Engine v1.5.3 source: Android 13 only, English, premium free, guest root [skip ci]" || true
-            git push || true
-          else
-            # Zip commit triggers its own run which unpacks + deletes the zip,
-            # so the workflow-commit run finds no zip. Compile the committed
-            # source tree, but only if it is exactly this version (21/1.5.3).
-            echo "zip not in repo root; checking committed source tree version"
-            grep -n "versionCode\|versionName" app/build.gradle.kts | head -3
-            if grep -q "versionCode = 21" app/build.gradle.kts && grep -q 'versionName = "1.5.3"' app/build.gradle.kts; then
-              echo "committed source tree is v1.5.3 (21) - compiling it"
-            else
-              echo "::error::zip missing and committed source tree is not v1.5.3 - refusing to compile stale source"
-              exit 1
-            fi
+          set -e
+          ZIP="vm-engine-src-v154-20261225.zip"
+          if [ ! -f "$ZIP" ]; then
+            echo "::error::$ZIP not in repo root - refusing to compile committed/stale tree"
+            ls -la *.zip 2>/dev/null || true
+            exit 1
           fi
-          ls -la
+          echo "== FIRING PROOF: what CI actually received =="
+          sha256sum "$ZIP"
+          EXPECTED_SHA="7d547f33ce4b14e65f157ceb67c3b4de19878a3ed5b752b448328453c51bf9a6"
+          ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
+            exit 1
+          fi
+          echo "zip sha verified: $ACTUAL_SHA"
+          ls -l "$ZIP"
+          rm -rf clean-build
+          mkdir clean-build
+          unzip -o -q "$ZIP" -d clean-build
+          echo "build dir: $(pwd)/clean-build"
+          ls clean-build
+          AVM="clean-build/app/src/main/java/app/nestbox/ui/AppViewModel.kt"
+          echo "AppViewModel.kt sha256 (expected df7193b6a461a86d9e22edf7b79d389bed38b13d5e70d1d60c5472226dea2652):"
+          sha256sum "$AVM"
+          AVM_SHA=$(sha256sum "$AVM" | cut -d' ' -f1)
+          if [ "$AVM_SHA" != "df7193b6a461a86d9e22edf7b79d389bed38b13d5e70d1d60c5472226dea2652" ]; then
+            echo "::error::AppViewModel.kt mismatch in clean-build: got $AVM_SHA - refusing to compile wrong source"
+            exit 1
+          fi
+          echo "AppViewModel sha verified: $AVM_SHA"
+          echo "AppViewModel.kt line 1022:"
+          sed -n '1022p' "$AVM" | cat -A
+          grep -n "versionCode\|versionName" clean-build/app/build.gradle.kts | head -3
+          echo "== END FIRING PROOF =="
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -74,45 +79,58 @@ jobs:
           printf 'storeFile=/tmp/ci.jks\nstorePassword=cipass123\nkeyAlias=ci\nkeyPassword=cipass123\n' > ../vmengine-signing.properties
       - name: Build release APK
         run: |
+          echo "compiling in: $(pwd)"
+          sha256sum app/src/main/java/app/nestbox/ui/AppViewModel.kt
           curl -L -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
           unzip -q /tmp/gradle.zip -d /tmp
           /tmp/gradle-8.11.1/bin/gradle assembleRelease --max-workers=2
           ls -la app/build/outputs/apk/release/
       - name: Publish APK to release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" VMEngine-Android13-v1.5.3-ci.apk
-          gh release delete v1.5.3 --yes --cleanup-tag || true
-          gh release create v1.5.3 VMEngine-Android13-v1.5.3-ci.apk --title "VM Engine v1.5.3 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
+          cp "$APK" VMEngine-Android13-v1.5.4-ci.apk
+          gh release delete v1.5.4 --yes --cleanup-tag || true
+          gh release create v1.5.4 VMEngine-Android13-v1.5.4-ci.apk --title "VM Engine v1.5.4 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
   slim-core:
-    # v1.5.3: slim failure must never block the APK or the user. The app
-    # only shows the Slim card when the overlay release actually exists.
+    # Slim failure must never block the APK or the user. The app only
+    # shows the Slim card when the overlay release actually exists.
     continue-on-error: true
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clean-build
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack source zip (script lives in it)
+      - name: Unpack source zip into clean directory (script lives in it)
+        working-directory: .
         run: |
-          if [ -f vm-engine-src-v153-20261225.zip ]; then
-            echo "== FIRING PROOF: slim-core source =="
-            sha256sum vm-engine-src-v153-20261225.zip
-            EXPECTED_SHA="3e48f003e27875a16fab78759042f2427ba5cdfe87d3f388430a562ff3343d05"
-            ACTUAL_SHA=$(sha256sum vm-engine-src-v153-20261225.zip | cut -d' ' -f1)
-            if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-              echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
-              exit 1
-            fi
-            unzip -o -q vm-engine-src-v153-20261225.zip scripts/make_core_overlay.sh
+          set -e
+          ZIP="vm-engine-src-v154-20261225.zip"
+          if [ ! -f "$ZIP" ]; then
+            echo "::error::$ZIP not in repo root - refusing to use committed/stale tree"
+            exit 1
           fi
-          ls -l scripts/make_core_overlay.sh
-          sha256sum scripts/make_core_overlay.sh
+          echo "== FIRING PROOF: slim-core source =="
+          sha256sum "$ZIP"
+          EXPECTED_SHA="7d547f33ce4b14e65f157ceb67c3b4de19878a3ed5b752b448328453c51bf9a6"
+          ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
+            exit 1
+          fi
+          echo "zip sha verified: $ACTUAL_SHA"
+          rm -rf clean-build
+          mkdir clean-build
+          unzip -o -q "$ZIP" -d clean-build scripts/make_core_overlay.sh
+          ls -l clean-build/scripts/make_core_overlay.sh
+          sha256sum clean-build/scripts/make_core_overlay.sh
       - name: Build core Google overlay from official GAPPS image
         run: bash scripts/make_core_overlay.sh /tmp/core-overlay
       - name: Publish overlay release (once; keeps SHA stable)
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view v1.4.0-core >/dev/null 2>&1; then
             echo "v1.4.0-core already published, keeping existing overlay + SHA"
