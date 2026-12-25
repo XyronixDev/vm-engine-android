@@ -12,14 +12,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack source zip and commit source tree
         run: |
-          if [ -f vm-engine-src-v140.zip ]; then
-            unzip -o -q vm-engine-src-v140.zip
+          if [ -f vm-engine-src-v141.zip ]; then
+            unzip -o -q vm-engine-src-v141.zip
             rm -f app/src/main/java/app/nestbox/ui/screens/WizardScreen.kt
-            rm vm-engine-src-v140.zip
+            rm vm-engine-src-v141.zip
             git config user.name "XyronixDev"
             git config user.email "ocord182@gmail.com"
             git add -A
-            git commit -m "VM Engine v1.4.0 source: Android 13 only, English, premium free, guest root [skip ci]" || true
+            git commit -m "VM Engine v1.4.1 source: Android 13 only, English, premium free, guest root [skip ci]" || true
             git push || true
           fi
           ls -la
@@ -56,6 +56,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" VMEngine-Android13-v1.4.0-ci.apk
-          gh release delete v1.4.0 --yes --cleanup-tag || true
-          gh release create v1.4.0 VMEngine-Android13-v1.4.0-ci.apk --title "VM Engine v1.4.0 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
+          cp "$APK" VMEngine-Android13-v1.4.1-ci.apk
+          gh release delete v1.4.1 --yes --cleanup-tag || true
+          gh release create v1.4.1 VMEngine-Android13-v1.4.1-ci.apk --title "VM Engine v1.4.1 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
+  slim-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack source zip (script lives in it)
+        run: |
+          if [ -f vm-engine-src-v141.zip ]; then unzip -o -q vm-engine-src-v141.zip scripts/make_core_overlay.sh; fi
+          ls -l scripts/make_core_overlay.sh
+      - name: Build core Google overlay from official GAPPS image
+        run: bash scripts/make_core_overlay.sh /tmp/core-overlay
+      - name: Publish overlay release (once; keeps SHA stable)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.4.0-core >/dev/null 2>&1; then
+            echo "v1.4.0-core already published, keeping existing overlay + SHA"
+          else
+            gh release create v1.4.0-core /tmp/core-overlay/core-gapps-overlay.zip /tmp/core-overlay/core-gapps-overlay.zip.sha256 --title "VM Engine slim ROM Google core overlay" --notes "Core Google apps (Play Store/GMS/GSF) extracted in CI from the official Waydroid LineageOS 20 GAPPS image. Downloaded by the app next to the VANILLA slim system; SHA-256 verified."
+          fi
