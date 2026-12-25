@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # v1.5.5: build ONLY from the uploaded zip, unpacked into a brand-new
+    # v1.6.0: build ONLY from the uploaded zip, unpacked into a brand-new
     # clean-build/ directory. The committed repo tree is never compiled
     # (run #41 compiled some other tree: AppViewModel sha differed from
     # local df7193b6... and line 1022 'name' does not exist in our file).
@@ -21,7 +21,7 @@ jobs:
         working-directory: .
         run: |
           set -e
-          ZIP="vm-engine-src-v155-20261225.zip"
+          ZIP="vm-engine-src-v160-20261225.zip"
           if [ ! -f "$ZIP" ]; then
             echo "::error::$ZIP not in repo root - refusing to compile committed/stale tree"
             ls -la *.zip 2>/dev/null || true
@@ -29,7 +29,7 @@ jobs:
           fi
           echo "== FIRING PROOF: what CI actually received =="
           sha256sum "$ZIP"
-          EXPECTED_SHA="9e4411bca0112f115a8e937b13442c357c591907b1c1bd54835ca9bb3fcc0865"
+          EXPECTED_SHA="f47ef73345f8e4b36882553da46e3a46d0482f571e4e7ef1f8ce95ca5924b604"
           ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
@@ -43,10 +43,10 @@ jobs:
           echo "build dir: $(pwd)/clean-build"
           ls clean-build
           AVM="clean-build/app/src/main/java/app/nestbox/ui/AppViewModel.kt"
-          echo "AppViewModel.kt sha256 (expected df7193b6a461a86d9e22edf7b79d389bed38b13d5e70d1d60c5472226dea2652):"
+          echo "AppViewModel.kt sha256 (expected a61877329b23d19bb7f7753dfc7407dac4d4f39fff480ec91f70a5cd41769dee):"
           sha256sum "$AVM"
           AVM_SHA=$(sha256sum "$AVM" | cut -d' ' -f1)
-          if [ "$AVM_SHA" != "df7193b6a461a86d9e22edf7b79d389bed38b13d5e70d1d60c5472226dea2652" ]; then
+          if [ "$AVM_SHA" != "a61877329b23d19bb7f7753dfc7407dac4d4f39fff480ec91f70a5cd41769dee" ]; then
             echo "::error::AppViewModel.kt mismatch in clean-build: got $AVM_SHA - refusing to compile wrong source"
             exit 1
           fi
@@ -90,9 +90,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" VMEngine-Android13-v1.5.5-ci.apk
-          gh release delete v1.5.5 --yes --cleanup-tag || true
-          gh release create v1.5.5 VMEngine-Android13-v1.5.5-ci.apk --title "VM Engine v1.5.5 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
+          cp "$APK" VMEngine-Android13-v1.6.0-ci.apk
+          gh release delete v1.6.0 --yes --cleanup-tag || true
+          gh release create v1.6.0 VMEngine-Android13-v1.6.0-ci.apk --title "VM Engine v1.6.0 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
   slim-core:
     # Slim failure must never block the APK or the user. The app only
     # shows the Slim card when the overlay release actually exists.
@@ -107,14 +107,14 @@ jobs:
         working-directory: .
         run: |
           set -e
-          ZIP="vm-engine-src-v155-20261225.zip"
+          ZIP="vm-engine-src-v160-20261225.zip"
           if [ ! -f "$ZIP" ]; then
             echo "::error::$ZIP not in repo root - refusing to use committed/stale tree"
             exit 1
           fi
           echo "== FIRING PROOF: slim-core source =="
           sha256sum "$ZIP"
-          EXPECTED_SHA="9e4411bca0112f115a8e937b13442c357c591907b1c1bd54835ca9bb3fcc0865"
+          EXPECTED_SHA="f47ef73345f8e4b36882553da46e3a46d0482f571e4e7ef1f8ce95ca5924b604"
           ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
