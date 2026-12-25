@@ -79,7 +79,10 @@ fun RunScreen(vm: AppViewModel, nav: NavHostController, id: String) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val v = vms.firstOrNull { it.id == id } ?: return
     val state = states[id] ?: VmState.Stopped
-    val running = state == VmState.Running
+    vm.readiness.collectAsStateWithLifecycle().value
+    // Enter/display only at 100% ready; before that the boot console shows
+    // the real stage (preparing, booting, installing apps x/y).
+    val running = state == VmState.Running && vm.readiness(id)?.ready == true
     var surfaceView by remember { mutableStateOf<SurfaceView?>(null) }
     var leaving by remember { mutableStateOf(false) }
 
@@ -115,7 +118,7 @@ fun RunScreen(vm: AppViewModel, nav: NavHostController, id: String) {
         if (vm.hasGuestDisplay) {
             GuestSurface(vm, id, running, onView = { surfaceView = it }, onThreeFingerTap = minimize)
         }
-        if (!running) BootConsole(state, v.res, vm.hasGuestDisplay, onMinimize = minimize)
+        if (!running) BootConsole(state, v.res, vm.hasGuestDisplay, vm.readiness(id), onMinimize = minimize)
         if (running && !vm.hasGuestDisplay) DemoScreen(v.res)
         if (running && settings.navButtons != NavButtons.Hidden) {
             Box(Modifier.align(Alignment.BottomCenter).systemBarsPadding()) {
@@ -202,9 +205,9 @@ private class ThreeFingerTap(private val onTap: () -> Unit) {
 }
 
 @Composable
-private fun BootConsole(state: VmState, res: String, overSurface: Boolean, onMinimize: () -> Unit) {
+private fun BootConsole(state: VmState, res: String, overSurface: Boolean, readiness: AppViewModel.BootReadiness?, onMinimize: () -> Unit) {
     val failed = state as? VmState.Failed
-    val pct = (state as? VmState.Booting)?.pct ?: if (failed != null) 1f else 0f
+    val pct = readiness?.pct ?: (state as? VmState.Booting)?.pct ?: if (failed != null) 1f else 0f
     val lines = (state as? VmState.Booting)?.log ?: failed?.log.orEmpty()
     val blink = 1f // static cursor: host stays light while the guest boots
     Column(
@@ -215,7 +218,7 @@ private fun BootConsole(state: VmState, res: String, overSurface: Boolean, onMin
             Box(Modifier.size(Nb.Touch).clip(RoundedCornerShape(Nb.RPill)).clickable(onClick = onMinimize), contentAlignment = Alignment.Center) {
                 NbIcon(NbIcons.Back, 22.dp, Nb.Text2)
             }
-            Text(if (failed != null) "Could not start" else "Starting · $res", style = mono(Nb.T12, 400, Nb.Text3))
+            Text(if (failed != null) "Could not start" else "Preparing · $res", style = mono(Nb.T12, 400, Nb.Text3))
         }
         val style = mono(Nb.T11, 400, Nb.ConsoleText).copy(lineHeight = Nb.T11 * 1.5)
         Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom)) {
@@ -227,7 +230,7 @@ private fun BootConsole(state: VmState, res: String, overSurface: Boolean, onMin
             failed.logsDir?.let { Text("Logs saved to $it", style = mono(Nb.T11, 400, Nb.Text3)) }
         } else {
             Row {
-                Text("Starting container", style = mono(Nb.T11, 400, Nb.Text3), modifier = Modifier.weight(1f))
+                Text(readiness?.stage ?: "Preparing system…", style = mono(Nb.T11, 400, Nb.Text3), modifier = Modifier.weight(1f))
                 Text("${(pct * 100).toInt()}%", style = mono(Nb.T11, 400, Nb.Text3))
             }
             Bar(pct, Nb.ConsoleTrack, Nb.Accent, 4.dp, 2.dp)

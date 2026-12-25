@@ -67,6 +67,7 @@ fun statusColor(s: VmStatus) = when (s) {
 fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
     val vms by vm.vms.collectAsStateWithLifecycle()
     vm.states.collectAsStateWithLifecycle().value
+    vm.readiness.collectAsStateWithLifecycle().value
     val romState by vm.romState.collectAsStateWithLifecycle()
     val setupDone by vm.setupDone.collectAsStateWithLifecycle()
     val lastCrash by vm.lastCrash.collectAsStateWithLifecycle()
@@ -75,10 +76,24 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
     val romPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.importRom(uris)
     }
+    val romExporter = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) vm.exportRom(uri)
+    }
     LaunchedEffect(Unit) { vm.refreshImportedRom(); vm.refreshRomState(); vm.refreshSlimAvailable() }
     val machine = vms.firstOrNull()
     val st = machine?.let { vm.status(it) }
     val running = st == VmStatus.Running || st == VmStatus.Booting
+    val readiness = machine?.let { vm.readiness(it.id) }
+    // Auto-open only when 100% ready (boot + debloat + apps installed).
+    var autoOpened by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(readiness?.ready) {
+        if (readiness?.ready == true && machine != null && !autoOpened) {
+            autoOpened = true
+            nav.navigate(Routes.run(machine.id))
+        }
+        if (readiness?.ready != true) autoOpened = false
+    }
 
     Box(Modifier.fillMaxSize().background(Nb.Bg)) {
         Column(
@@ -173,9 +188,22 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                     Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(Nb.R16)).background(Nb.Surface2)
                         .clickable(enabled = !romState.downloading) { romPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                     contentAlignment = Alignment.Center,
-                ) { Text("Import ROM from Storage", style = ui(Nb.T15, 600, Nb.Text)) }
+                ) { Text("Import ROM ZIP — Install", style = ui(Nb.T15, 600, Nb.Text)) }
+                Box(
+                    Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(Nb.R16)).background(Nb.Surface2)
+                        .clickable(enabled = !romState.downloading && (romState.downloaded || importedRom != null)) {
+                            romExporter.launch("VMEngine-Android13-ROM.zip")
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (romState.downloaded || importedRom != null) "Export ROM ZIP"
+                        else "Export ROM ZIP (download first)",
+                        style = ui(Nb.T15, 600, if (romState.downloaded || importedRom != null) Nb.Text else Nb.Text4),
+                    )
+                }
                 Text(
-                    "One combined zip (system.img + vendor.img) or the system + vendor zips together. Verified before use; no download needed.",
+                    "Import: select a ROM zip (exported here, combined, or system + vendor) — verified, installed and started automatically. Export saves the downloaded ROM as one zip you can import anywhere.",
                     style = ui(Nb.T12, 400, Nb.Text3).copy(lineHeight = Nb.T12 * 1.4),
                 )
                 if (romState.downloading || romState.label.isNotBlank()) {
@@ -259,18 +287,33 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (running && machine != null) {
+                if (st == VmStatus.Booting) {
+                    // Preparing: real stage + progress, Enter disabled until Ready.
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(Nb.R16)).background(Nb.Surface)
+                            .border(1.5.dp, Nb.Accent, RoundedCornerShape(Nb.R16)).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Preparing system… ${((readiness?.pct ?: 0f) * 100).toInt()}%",
+                            style = ui(Nb.T16, 700, Nb.Text))
+                        Bar(readiness?.pct ?: 0f, Nb.Surface3, Nb.Accent, 6.dp, 3.dp)
+                        Text(readiness?.stage ?: "Preparing system…", style = ui(Nb.T13, 400, Nb.Text3))
+                        Text("Enter opens automatically when everything is ready.",
+                            style = ui(Nb.T12, 400, Nb.Text4))
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val ready = st == VmStatus.Running
                     Box(
-                        Modifier.weight(1f).height(58.dp).clip(RoundedCornerShape(Nb.R16)).background(Nb.Accent)
-                            .clickable { nav.navigate(Routes.run(machine.id)) },
+                        Modifier.weight(1f).height(58.dp).clip(RoundedCornerShape(Nb.R16))
+                            .background(if (ready) Nb.Accent else Nb.Surface3)
+                            .clickable(enabled = ready) { nav.navigate(Routes.run(machine.id)) },
                         contentAlignment = Alignment.Center,
-                    ) { Text("Enter System", style = ui(Nb.T16, 700, Nb.OnAccent)) }
+                    ) { Text(if (ready) "Enter System" else "Preparing…",
+                        style = ui(Nb.T16, 700, if (ready) Nb.OnAccent else Nb.Text3)) }
                     Box(
                         Modifier.weight(1f).height(58.dp).clip(RoundedCornerShape(Nb.R16)).background(Nb.Surface3)
-                            .clickable {
-                                vm.restart(machine.id)
-                                nav.navigate(Routes.run(machine.id))
-                            },
+                            .clickable { vm.restart(machine.id) },
                         contentAlignment = Alignment.Center,
                     ) { Text("Restart System", style = ui(Nb.T16, 700, Nb.Text)) }
                 }
@@ -283,10 +326,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
             } else {
                 Box(
                     Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(Nb.R16)).background(Nb.Accent)
-                        .clickable {
-                            val id = vm.startSystem()
-                            nav.navigate(Routes.run(id))
-                        },
+                        .clickable { vm.startSystem() },
                     contentAlignment = Alignment.Center,
                 ) { Text("Start System", style = ui(Nb.T16, 700, Nb.OnAccent)) }
             }

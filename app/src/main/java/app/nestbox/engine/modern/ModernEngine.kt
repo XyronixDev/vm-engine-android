@@ -81,6 +81,12 @@ class ModernEngine(
         state.value = VmState.Booting(pct, text, synchronized(log) { log.toList() })
     }
 
+    /** Firing proof: every boot stage with its elapsed time, in the boot log. */
+    private fun stage(name: String, pct: Float) {
+        val secs = if (startedAt > 0) (android.os.SystemClock.elapsedRealtime() - startedAt) / 1000 else 0
+        line("[vmengine] stage: $name at ${secs}s", pct)
+    }
+
     override suspend fun prepare(vm: VmConfig, onProgress: (Float, String) -> Unit) = withContext(Dispatchers.IO) {
         val dir = guestDir(vm.id)
         if (File(dir, "system.img").isFile) return@withContext
@@ -236,7 +242,9 @@ class ModernEngine(
             }
         }
         try {
-            prepare(vm) { p, t -> line(t, p * 0.4f) }
+            stage("Preparing system files", 0.05f)
+            prepare(vm) { p, t -> line(t, 0.05f + p * 0.35f) }
+            stage("System files ready, booting guest", 0.42f)
             line("[vmengine] starting rootless engine", 0.42f)
             val link = HelperLink(scope, listOf(nativeLib("libvine_helper.so"), "--rootless", "--base", base.path))
             helper = link
@@ -335,14 +343,14 @@ class ModernEngine(
                 when (e.fields.getOrNull(1)) {
                     "running" -> {
                         watchdog?.cancel()
-                        val bootSecs = (android.os.SystemClock.elapsedRealtime() - startedAt) / 1000
-                        synchronized(log) { log += "[vmengine] guest home in ${bootSecs}s" }
-                        runCatching {
-                            File(guestDir(vm!!.id), "boot-seconds.txt").writeText(bootSecs.toString())
-                        }
-                        state.value = VmState.Running
-                        openDisplay()
-                        scope.launch { tuneRunningGuest() }
+                        // v1.5.1 readiness gate: the guest process is up, but the
+                        // machine is NOT ready to enter. Debloat/tuning used to run
+                        // after Running, at the same time as auto-install, and the
+                        // two fought for guest CPU: 30-40s freeze, then lag, apps
+                        // appearing one by one. Now setup finishes first, in order,
+                        // while the UI still shows Preparing; Running (and Enter)
+                        // come only after boot_completed + tuning are done.
+                        scope.launch { finalizeBoot() }
                     }
                     "error" -> scope.launch {
                         val msg = e.fields.getOrNull(2).orEmpty().ifBlank { "The machine stopped unexpectedly" }
@@ -361,6 +369,30 @@ class ModernEngine(
                 }
             }
         }
+    }
+
+    /** Boot setup that must finish before the machine counts as ready. */
+    private suspend fun finalizeBoot() {
+        val id = vm?.id ?: return
+        stage("Guest started, waiting for Android to finish booting", 0.78f)
+        // sys.boot_completed=1 is Android's own "boot finished" signal; until
+        // then PackageManager is still scanning and installs crawl.
+        var waited = 0
+        while (waited < 30) {
+            val done = runCatching { sh("getprop sys.boot_completed", 10_000) }
+                .getOrDefault("").lineSequence().drop(1).any { it.trim() == "1" }
+            if (done) break
+            delay(2_000); waited++
+        }
+        stage("Android boot complete, applying smooth settings and debloat", 0.86f)
+        runCatching { tuneRunningGuest() }
+        val bootSecs = (android.os.SystemClock.elapsedRealtime() - startedAt) / 1000
+        synchronized(log) { log += "[vmengine] guest ready in ${bootSecs}s" }
+        runCatching { File(guestDir(id), "boot-seconds.txt").writeText(bootSecs.toString()) }
+        stage("Ready", 1f)
+        state.value = VmState.Running
+        openDisplay()
+        if (usedGpu) scope.launch { gpuProof() }
     }
 
     /** Settings Android reads at runtime: keep fewer apps cached so the guest stays small. */
@@ -396,14 +428,15 @@ class ModernEngine(
                 "settings get global window_animation_scale; " +
                     "settings get global transition_animation_scale; " +
                     "settings get global animator_duration_scale; " +
-                    "settings get global disable_window_blurs",
+                    "settings get global disable_window_blurs; getprop ro.product.model; getprop debug.hwui.renderer",
                 20_000,
             ).lineSequence().drop(1).map { it.trim() }.filter { it.isNotEmpty() }.toList()
             val bootSecs = runCatching { File(guestDir(id), "boot-seconds.txt").readText().trim() }.getOrNull()
             if (scales.size >= 4) {
                 File(guestDir(id), "smooth-status.txt").writeText(
-                    "[vmengine] smooth tweaks verified: window=${scales[0]} transition=${scales[1]} " +
-                        "animator=${scales[2]} blurOff=${scales[3]}" +
+                    "[vmengine] graphics fix verified: window=${scales[0]} transition=${scales[1]} " +
+                        "animator=${scales[2]} blurOff=${scales[3]} model=${scales.getOrElse(4) { "?" }} " +
+                        "hwui=${scales.getOrElse(5) { "?" }}" +
                         (bootSecs?.let { ", last boot ${it}s" } ?: "")
                 )
             }
@@ -412,36 +445,41 @@ class ModernEngine(
             if (p.region != "Off") sh(Spoof.liveCommands(p).joinToString("; "), 20_000)
             startLocation(p)
         }
-        // GPU firing proof, only when the GPU path was used: the guest's own
-        // renderer string read back over the shell, plus the vinefb header's
-        // frame count and gpu_resource flag (nonzero = frames stay on the
-        // host GPU instead of CPU pixels). Persisted for the next boot log
-        // and collectLogs; "GPU on" alone is never claimed as proof.
-        if (usedGpu) runCatching {
-            delay(5_000)
-            val renderer = sh(
-                "getprop ro.hardware.vulkan; getprop ro.hardware.egl; " +
-                    "dumpsys SurfaceFlinger | grep -i -m 3 'gles\\|renderer\\|angle\\|mali\\|swiftshader\\|llvmpipe'",
-                30_000,
-            ).lineSequence().drop(1).map { it.trim() }.filter { it.isNotEmpty() }
-                .joinToString(" | ").take(180)
-            val fb = File(guestDir(id), "shared/vinefb")
-            var frames = -1
-            var gpuResource = -1
-            if (fb.isFile && fb.length() >= 44) {
-                val head = ByteArray(44)
-                fb.inputStream().use { it.read(head) }
-                fun u32(at: Int) = (head[at].toInt() and 0xff) or
-                    ((head[at + 1].toInt() and 0xff) shl 8) or
-                    ((head[at + 2].toInt() and 0xff) shl 16) or
-                    ((head[at + 3].toInt() and 0xff) shl 24)
-                frames = u32(36) // VineFbHeader.frame_count
-                gpuResource = u32(40) // VineFbHeader.gpu_resource
+    }
+
+    /** GPU firing proof, after Ready so it never delays entering. */
+    private suspend fun gpuProof() {
+        val id = vm?.id ?: return
+            // GPU firing proof, only when the GPU path was used: the guest's own
+            // renderer string read back over the shell, plus the vinefb header's
+            // frame count and gpu_resource flag (nonzero = frames stay on the
+            // host GPU instead of CPU pixels). Persisted for the next boot log
+            // and collectLogs; "GPU on" alone is never claimed as proof.
+            runCatching {
+                delay(5_000)
+                val renderer = sh(
+                    "getprop ro.hardware.vulkan; getprop ro.hardware.egl; " +
+                        "dumpsys SurfaceFlinger | grep -i -m 3 'gles\\|renderer\\|angle\\|mali\\|swiftshader\\|llvmpipe'",
+                    30_000,
+                ).lineSequence().drop(1).map { it.trim() }.filter { it.isNotEmpty() }
+                    .joinToString(" | ").take(180)
+                val fb = File(guestDir(id), "shared/vinefb")
+                var frames = -1
+                var gpuResource = -1
+                if (fb.isFile && fb.length() >= 44) {
+                    val head = ByteArray(44)
+                    fb.inputStream().use { it.read(head) }
+                    fun u32(at: Int) = (head[at].toInt() and 0xff) or
+                        ((head[at + 1].toInt() and 0xff) shl 8) or
+                        ((head[at + 2].toInt() and 0xff) shl 16) or
+                        ((head[at + 3].toInt() and 0xff) shl 24)
+                    frames = u32(36) // VineFbHeader.frame_count
+                    gpuResource = u32(40) // VineFbHeader.gpu_resource
+                }
+                File(guestDir(id), "gpu-status.txt").writeText(
+                    "[vmengine] GPU renderer: $renderer; frames=$frames gpu_resource=$gpuResource"
+                )
             }
-            File(guestDir(id), "gpu-status.txt").writeText(
-                "[vmengine] GPU renderer: $renderer; frames=$frames gpu_resource=$gpuResource"
-            )
-        }
     }
 
     /** Runs a shell command line in the guest as root. Returns "exit=N" and the output. */

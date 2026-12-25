@@ -29,6 +29,18 @@ object GuestProps {
         "ro.config.max_starting_bg=2",
     )
 
+    /** v1.5.2 graphics: HWUI on Skia GL (mesa), blur off at SurfaceFlinger level.
+     *  Prevents skewed dialog layers on software rendering. */
+    private val GRAPHICS = listOf(
+        "debug.hwui.renderer=skiagl",
+        // Partial invalidation on mesa/llvmpipe shears dialog/overlay layers
+        // (every dialog + text field corrupt, user update 2026-12-25 21:29).
+        // Full redraws cost some smoothness but dialogs render clean.
+        "debug.hwui.disable_partial_updates=true",
+        "persist.sys.sf.disable_blur=true",
+        "ro.surface_flinger.supports_background_blur=0",
+    )
+
     /** Run in the guest once it has booted (ActivityManager reads these live). */
     val RUNTIME_COMMANDS = listOf(
         listOf("device_config", "put", "activity_manager", "max_cached_processes", "8"),
@@ -47,14 +59,19 @@ object GuestProps {
      * Settings > Apps can enable them again), and one compile pass so apps stop starting
      * interpreted. The compile job runs in the background for a few minutes.
      */
-    const val TUNED_VERSION = "4"
+    const val TUNED_VERSION = "5"
     val FIRST_BOOT_SHELL: String = (
         // Software rendering: window/transition animations off (less to draw, feels
         // instant), in-app animator at half speed.
         listOf(
-            "settings put global window_animation_scale 0",
-            "settings put global transition_animation_scale 0",
-            "settings put global animator_duration_scale 0",
+            // v1.5.2: scale 0 left dialog window transforms stuck mid-animation on
+            // mesa software rendering (skewed/sheared dialog, user video 2026-12-25).
+            // Half speed keeps dialogs correct and still feels fast.
+            "settings put global window_animation_scale 0.5",
+            "settings put global transition_animation_scale 0.5",
+            "settings put global animator_duration_scale 0.5",
+            "settings put global device_name 'VM Engine'",
+            "settings put secure bluetooth_name 'VM Engine'",
             // Background blur is expensive on CPU rendering.
             "settings put global disable_window_blurs 1",
             "setprop persist.sys.sf.disable_blur true",
@@ -113,7 +130,7 @@ object GuestProps {
         assets: android.content.res.AssetManager, overlayDir: File? = null,
     ) {
         guest.mkdirs()
-        val props = (if (lowMemory) LOW_MEMORY else emptyList()) + rom.props + Spoof.bootProps(vm.spoof)
+        val props = (if (lowMemory) LOW_MEMORY else emptyList()) + rom.props + GRAPHICS + Spoof.bootProps(vm.spoof)
         File(guest, "nestbox.prop").writeText(props.joinToString(NL, postfix = NL))
         val remove = rom.remove + (if (vm.root) emptyList() else listOf(SU))
         File(guest, "nestbox.remove").writeText(remove.joinToString(NL, postfix = NL))

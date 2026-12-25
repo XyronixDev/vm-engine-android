@@ -103,11 +103,8 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
             // Minimized machine, VMOS-style: its last screen with Enter and Power off.
             MachinePreview(vm, v.id, v.res, st == VmStatus.Booting)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton("Enter", Modifier.weight(1f), NbIcons.OpenInFull) { nav.navigate(Routes.run(v.id)) }
-                SecondaryButton("Restart System", NbIcons.RestartAlt) {
-                    vm.restart(v.id)
-                    nav.navigate(Routes.run(v.id))
-                }
+                PrimaryButton(if (st == VmStatus.Running) "Enter" else "Preparing…", Modifier.weight(1f), NbIcons.OpenInFull) { if (st == VmStatus.Running) nav.navigate(Routes.run(v.id)) }
+                SecondaryButton("Restart System", NbIcons.RestartAlt) { vm.restart(v.id) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecondaryButton("Power Off", NbIcons.Power) { vm.powerOff(v.id) }
@@ -115,10 +112,7 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val label = if (st == VmStatus.Killed) "Resume" else "Start"
-                PrimaryButton(label, Modifier.weight(1f), NbIcons.Play) {
-                    vm.start(v.id)
-                    nav.navigate(Routes.run(v.id))
-                }
+                PrimaryButton(label, Modifier.weight(1f), NbIcons.Play) { vm.start(v.id) }
             }
         }
         // Shortcut tiles

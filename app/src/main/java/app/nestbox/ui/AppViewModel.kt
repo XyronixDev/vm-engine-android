@@ -86,6 +86,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _states = MutableStateFlow<Map<String, VmState>>(emptyMap())
     val states: StateFlow<Map<String, VmState>> = _states.asStateFlow()
     private val watched = mutableSetOf<String>()
+
+    /**
+     * v1.5.1 boot readiness: Enter opens only when [ready] is true — ROM
+     * prepared, guest booted, debloat done, auto-install apps finished.
+     * [stage] is the real work happening now, never a dummy progress bar.
+     */
+    data class BootReadiness(val stage: String, val pct: Float, val ready: Boolean)
+    private val _readiness = MutableStateFlow<Map<String, BootReadiness>>(emptyMap())
+    val readiness: StateFlow<Map<String, BootReadiness>> = _readiness.asStateFlow()
+    fun readiness(id: String): BootReadiness? = _readiness.value[id]
+    private fun setReadiness(id: String, stage: String, pct: Float, ready: Boolean = false) {
+        _readiness.update { it + (id to BootReadiness(stage, pct.coerceIn(0f, 1f), ready)) }
+    }
     /** Machines whose auto-install already ran this boot (no install loop). */
     private val autoInstallDone = mutableSetOf<String>()
 
@@ -155,22 +168,54 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             engine.state(id).collect { st ->
                 _states.update { it + (id to st) }
                 when (st) {
+                    is VmState.Booting -> setReadiness(id, stageLabel(st.logLine), 0.05f + st.pct * 0.8f)
                     VmState.Running -> {
                         repo.update(id) { it.copy(lastStatus = VmStatus.Running, lastSeenMs = null) }
-                        if (autoInstallDone.add(id)) autoInstallApps(id)
+                        if (autoInstallDone.add(id)) {
+                            // Apps install BEFORE Ready, counted on screen, so the
+                            // guest home never fills up one app at a time.
+                            setReadiness(id, "Installing apps…", 0.9f)
+                            viewModelScope.launch {
+                                autoInstallApps(id) { done, total, label ->
+                                    setReadiness(id, "Installing apps $done/$total · $label",
+                                        0.9f + 0.09f * done / total.coerceAtLeast(1))
+                                }
+                                setReadiness(id, "Ready", 1f, ready = true)
+                                importLog("[vmengine] machine ready: Enter enabled")
+                            }
+                        } else if (_readiness.value[id]?.ready != true) {
+                            setReadiness(id, "Ready", 1f, ready = true)
+                        }
                     }
-                    is VmState.Killed -> repo.update(id) {
-                        it.copy(lastStatus = VmStatus.Killed, lastSeenMs = st.lastSeenMs ?: it.lastSeenMs ?: System.currentTimeMillis())
+                    is VmState.Killed -> {
+                        autoInstallDone.remove(id)
+                        _readiness.update { it - id }
+                        repo.update(id) {
+                            it.copy(lastStatus = VmStatus.Killed, lastSeenMs = st.lastSeenMs ?: it.lastSeenMs ?: System.currentTimeMillis())
+                        }
                     }
-                    else -> autoInstallDone.remove(id)
+                    else -> {
+                        autoInstallDone.remove(id)
+                        _readiness.update { it - id }
+                    }
                 }
             }
         }
     }
 
+    /** Human stage text from the engine's real boot log line. */
+    private fun stageLabel(logLine: String): String = when {
+        logLine.contains("stage:") -> logLine.substringAfter("stage:").substringBefore(" at ").trim()
+        logLine.startsWith("Unpacking") || logLine.startsWith("Downloading") -> logLine
+        logLine.contains("starting rootless engine") -> "Booting guest…"
+        else -> "Preparing system…"
+    }
+
     fun status(vm: VmConfig): VmStatus = when (_states.value[vm.id]) {
         is VmState.Booting -> VmStatus.Booting
-        VmState.Running -> VmStatus.Running
+        // Engine Running but apps still installing = still Booting for the UI:
+        // Enter stays disabled until readiness says 100% ready.
+        VmState.Running -> if (_readiness.value[vm.id]?.ready == true) VmStatus.Running else VmStatus.Booting
         is VmState.Killed -> VmStatus.Killed
         else -> if (vm.lastStatus == VmStatus.Killed) VmStatus.Killed else VmStatus.Stopped
     }
@@ -642,16 +687,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      *    says so plainly instead of faking it.
      * Every app logs installed / already installed / failed with the reason.
      */
-    private fun autoInstallApps(vmId: String) {
-        viewModelScope.launch {
+    private suspend fun autoInstallApps(vmId: String, onProgress: (Int, Int, String) -> Unit) {
             runCatching {
                 val dir = File(SharedFolder.hostDir(), "AutoInstall"); dir.mkdirs()
                 importLog("Auto-install check: Via, Root Checker, Magisk + AutoInstall folder")
-                val installed = guestPackages(vmId)
+                val installed = guestPackages(vmId).toMutableSet()
+                val folderApks = dir.listFiles { f -> f.isFile && f.name.endsWith(".apk", true) }
+                    ?.sortedBy { it.name.lowercase() }.orEmpty()
+                // Total = folder APKs + Via + Magisk + Root Checker check.
+                val total = folderApks.size + 3
+                var done = 0
                 // 1) User APKs in /sdcard/VMEngine/AutoInstall
                 val prefs = app.getSharedPreferences("autoinstall", android.content.Context.MODE_PRIVATE)
-                dir.listFiles { f -> f.isFile && f.name.endsWith(".apk", true) }
-                    ?.sortedBy { it.name.lowercase() }?.forEach { apk ->
+                folderApks.forEach { apk ->
+                        onProgress(done, total, apk.name)
                         val pkg = runCatching {
                             app.packageManager.getPackageArchiveInfo(apk.path, 0)?.packageName
                         }.getOrNull()
@@ -671,24 +720,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     importLog("Auto-install ${apk.name}: failed - " + (it.message ?: "unknown error"))
                                 }
                         }
-                    }
-                // 2) Built-ins from official sources
-                val now = guestPackages(vmId)
-                autoInstallOfficial(vmId, now, "Via Browser", "mark.via.gp",
+                        done++; onProgress(done, total, apk.name)
+                }
+                // 2) Built-ins from official sources (installed set from the one
+                // pm list call above; no repeated package scans during boot).
+                onProgress(done, total, "Via Browser")
+                autoInstallOfficial(vmId, installed, "Via Browser", "mark.via.gp",
                     "https://res.viayoo.com/v1/via-release.apk", null)
-                autoInstallOfficial(vmId, now, "Magisk", "com.topjohnwu.magisk",
+                done++; onProgress(done, total, "Magisk")
+                autoInstallOfficial(vmId, installed, "Magisk", "com.topjohnwu.magisk",
                     "https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk",
-                    "89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7")
-                if ("com.joeykrim.rootcheck" in guestPackages(vmId)) {
+                    "89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7b7f8d7c26ac6e7")
+                done++; onProgress(done, total, "Root Checker")
+                if ("com.joeykrim.rootcheck" in installed) {
                     importLog("Auto-install Root Checker: already installed (com.joeykrim.rootcheck)")
                 } else {
                     importLog("Auto-install Root Checker: not installed - no official direct APK " +
                         "(Play Store only). Put its APK in /sdcard/VMEngine/AutoInstall or install " +
                         "it once from the guest Play Store; after that it stays.")
                 }
+                done++; onProgress(done, total, "Done")
                 importLog("Auto-install check done")
             }.onFailure { importLog("Auto-install check failed: " + (it.message ?: "unknown error")) }
-        }
     }
 
     private suspend fun guestPackages(vmId: String): Set<String> =
@@ -828,11 +881,75 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.onSuccess { imp ->
                 _importedRom.value = imp
-                _romState.value = RomState(downloaded = true, progress = 1f, label = "Imported ${imp.name}")
-                showToast("ROM imported: ${imp.name}")
+                _romState.value = RomState(downloaded = true, progress = 1f, label = "Imported ${imp.name} · installing…")
+                showToast("ROM imported, installing…")
+                installImportedRom()
             }.onFailure {
                 _romState.value = RomState(downloaded = romFilesPresent(), label = it.message ?: "Import failed")
                 showToast("ROM import failed")
+            }
+        }
+    }
+
+    /**
+     * Import = install: select zip, verify, then the machine is switched to
+     * the imported ROM and started — no extra step. Guest data (apps/files)
+     * is kept; only the system/vendor images are replaced, like flashing a
+     * ROM. Ready/Enter still wait for the full boot-readiness gate.
+     */
+    private fun installImportedRom() {
+        viewModelScope.launch {
+            val existing = repo.vms.value.firstOrNull { it.romId in setOf("a13gapps", "a13slim", "a13import") }
+            if (existing == null) {
+                importLog("[vmengine] imported ROM installed: creating machine and starting")
+                startSystem()
+                return@launch
+            }
+            val st = status(existing)
+            if (st == VmStatus.Running || st == VmStatus.Booting) {
+                engine.stop(existing.id)
+                var waited = 0
+                while (waited < 40) {
+                    val hb = Heartbeat.read(app, existing.id)
+                    if (hb == null || hb.stopped || !hb.fresh()) break
+                    delay(500); waited++
+                }
+            }
+            withContext(Dispatchers.IO) {
+                val guest = File(app.filesDir, "vms/${existing.id}/guest")
+                File(guest, "system.img").delete()
+                File(guest, "vendor.img").delete()
+                File(guest, "manifest.json").delete()
+            }
+            repo.update(existing.id) { it.copy(romId = "a13import", lastStatus = VmStatus.Stopped) }
+            importLog("[vmengine] imported ROM installed on machine, starting")
+            _romState.value = RomState(downloaded = true, progress = 1f, label = "ROM installed · starting…")
+            start(existing.id)
+        }
+    }
+
+    /** Export downloaded ROM to a user-chosen zip (SAF). Real progress/size/SHA. */
+    fun exportRom(uri: Uri) {
+        if (romJob?.isActive == true) return
+        _romState.value = RomState(downloading = true, label = "Exporting ROM zip…")
+        romJob = viewModelScope.launch {
+            runCatching {
+                val out = app.contentResolver.openOutputStream(uri, "wt")
+                    ?: throw java.io.IOException("Cannot write to the chosen location")
+                out.use { stream ->
+                    RomStore(app).exportRom(selectedRom(), stream) { p, label ->
+                        _romState.value = RomState(downloading = true, progress = p, label = label)
+                    }
+                }
+            }.onSuccess { r ->
+                _romState.value = RomState(downloaded = true, progress = 1f,
+                    label = "Exported ${RomStore.mb(r.bytes)} · SHA-256 ${r.sha256.take(16)}…")
+                importLog("[vmengine] ROM exported: ${r.entries.joinToString()} · ${r.bytes} bytes · sha256=${r.sha256}")
+                showToast("ROM zip exported")
+            }.onFailure {
+                _romState.value = RomState(downloaded = romFilesPresent(), label = it.message ?: "Export failed")
+                importLog("[vmengine] ROM export failed: " + (it.message ?: "unknown error"))
+                showToast("Export failed")
             }
         }
     }

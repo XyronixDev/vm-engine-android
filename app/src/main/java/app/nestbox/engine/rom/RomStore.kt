@@ -189,7 +189,61 @@ class RomStore(private val context: Context) {
                     val imgs = imgEntries(f)
                     val hasSystem = imgs.any { it.substringAfterLast('/') == "system.img" }
                     val hasVendor = imgs.any { it.substringAfterLast('/') == "vendor.img" }
+                    val entries = runCatching {
+                        java.util.zip.ZipFile(f).use { z -> z.entries().asSequence().toList().filter { !it.isDirectory }.map { it.name } }
+                    }.getOrDefault(emptyList())
+                    val nestedSystem = entries.firstOrNull { it.substringAfterLast('/') == "system.zip" }
+                    val nestedVendor = entries.firstOrNull { it.substringAfterLast('/') == "vendor.zip" }
+                    val nestedCombined = entries.firstOrNull { it.substringAfterLast('/') == "combined.zip" }
                     when {
+                        nestedCombined != null -> {
+                            java.util.zip.ZipFile(f).use { z ->
+                                val e = z.getEntry(nestedCombined) ?: throw IOException("Exported ROM is missing combined.zip")
+                                val out = File(tmp, "combined.zip")
+                                z.getInputStream(e).use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                                val imgs = imgEntries(out)
+                                if (imgs.none { it.substringAfterLast('/') == "system.img" } ||
+                                    imgs.none { it.substringAfterLast('/') == "vendor.img" })
+                                    throw IOException("Exported combined ROM has no system.img + vendor.img")
+                            }
+                            result = ImportedRom(name, f.length(), sha, combined = true)
+                        }
+                        nestedSystem != null && nestedVendor != null -> {
+                            // VM Engine exported ROM zip: system.zip + vendor.zip
+                            // (+ overlay.zip for Slim). Extract, verify each inner
+                            // zip really holds an .img, then it installs directly.
+                            java.util.zip.ZipFile(f).use { z ->
+                                fun extract(entryName: String, outName: String): File {
+                                    val e = z.getEntry(entryName) ?: throw IOException("Exported ROM is missing $entryName")
+                                    val out = File(tmp, outName)
+                                    z.getInputStream(e).use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                                    return out
+                                }
+                                val sys = extract(nestedSystem, "system.zip")
+                                val ven = extract(nestedVendor, "vendor.zip")
+                                if (imgEntries(sys).isEmpty() || imgEntries(ven).isEmpty())
+                                    throw IOException("Exported ROM inner zips have no .img inside")
+                                entries.firstOrNull { it.substringAfterLast('/') == "overlay.zip" }?.let { ovName ->
+                                    val ovZip = extract(ovName, "overlay.zip")
+                                    val outDir = File(dir, "a13import-overlay")
+                                    val ovTmp = File(dir, "a13import-overlay.tmp").apply { deleteRecursively(); mkdirs() }
+                                    java.util.zip.ZipFile(ovZip).use { oz ->
+                                        for (e in oz.entries().asSequence().toList().filter { !it.isDirectory }) {
+                                            val out = File(ovTmp, e.name)
+                                            if (!out.canonicalPath.startsWith(ovTmp.canonicalPath))
+                                                throw IOException("Bad overlay entry ${e.name}")
+                                            out.parentFile?.mkdirs()
+                                            oz.getInputStream(e).use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                                        }
+                                    }
+                                    outDir.deleteRecursively()
+                                    if (!ovTmp.renameTo(outDir)) throw IOException("Could not save Google core overlay")
+                                    File(outDir, ".done").writeText("1")
+                                    ovZip.delete()
+                                }
+                            }
+                            result = ImportedRom(name, f.length(), sha, combined = false)
+                        }
                         hasSystem && hasVendor -> {
                             val bytes = f.length()
                             f.renameTo(File(tmp, "combined.zip"))
@@ -233,6 +287,85 @@ class RomStore(private val context: Context) {
                 tmp.deleteRecursively()
                 throw e
             }
+        }
+
+    data class ExportResult(val bytes: Long, val sha256: String, val entries: List<String>)
+
+    /**
+     * Export the downloaded/imported ROM as ONE zip the Import button can
+     * install directly: system.zip + vendor.zip (+ overlay.zip when Slim),
+     * stored uncompressed (fast, size = the download size), with a manifest.
+     * [out] is the SAF stream for the location the user chose. Progress and
+     * the final size/SHA-256 are reported; nothing is faked.
+     */
+    suspend fun exportRom(rom: Catalog.Rom, out: java.io.OutputStream, progress: (Float, String) -> Unit): ExportResult =
+        withContext(Dispatchers.IO) {
+            val parts = mutableListOf<Pair<String, File>>()
+            val imp = importedRom()
+            if (imp != null) {
+                val d = importedDir()
+                if (imp.combined) parts += "combined.zip" to File(d, "combined.zip")
+                else {
+                    parts += "system.zip" to File(d, "system.zip")
+                    parts += "vendor.zip" to File(d, "vendor.zip")
+                }
+            } else {
+                val src = rom.source as? Catalog.Source.Waydroid
+                    ?: throw IOException("Download the system first, then export it")
+                val system = File(dir, zipName(src.system.url))
+                val vendor = File(dir, zipName(src.vendor.url))
+                if (system.length() != src.system.bytes || vendor.length() != src.vendor.bytes)
+                    throw IOException("System is not fully downloaded yet — download it first, then export")
+                parts += "system.zip" to system
+                parts += "vendor.zip" to vendor
+                src.overlay?.let { ov ->
+                    val ovZip = File(dir, zipName(ov.url))
+                    if (ovZip.isFile) parts += "overlay.zip" to ovZip
+                }
+            }
+            for ((_, f) in parts) if (!f.isFile) throw IOException("ROM file missing: ${f.name}")
+            val total = parts.sumOf { it.second.length() }.coerceAtLeast(1)
+            val digest = MessageDigest.getInstance("SHA-256")
+            var written = 0L
+            val counting = object : java.io.FilterOutputStream(out) {
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    digest.update(b, off, len); written += len; super.write(b, off, len)
+                }
+                override fun write(b: Int) { digest.update(b.toByte()); written++; super.write(b) }
+            }
+            java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(counting, 1 shl 18)).use { zip ->
+                val manifest = parts.joinToString(",", "{\"app\":\"VM Engine\",\"rom\":\"${rom.id}\",\"files\":[", "]}") {
+                    "{\"name\":\"${it.first}\",\"bytes\":${it.second.length()}}"
+                }
+                zip.putNextEntry(java.util.zip.ZipEntry("vmengine-rom.json"))
+                zip.write(manifest.toByteArray()); zip.closeEntry()
+                val buf = ByteArray(1 shl 18)
+                for ((name, f) in parts) {
+                    // STORED: already-compressed zips, no slow recompression.
+                    val crc = java.util.zip.CRC32()
+                    f.inputStream().buffered(1 shl 18).use { i ->
+                        while (true) { val n = i.read(buf); if (n < 0) break; crc.update(buf, 0, n) }
+                    }
+                    val e = java.util.zip.ZipEntry(name).apply {
+                        method = java.util.zip.ZipEntry.STORED
+                        size = f.length(); compressedSize = f.length(); this.crc = crc.value
+                    }
+                    zip.putNextEntry(e)
+                    var done = 0L
+                    f.inputStream().buffered(1 shl 18).use { i ->
+                        while (true) {
+                            val n = i.read(buf); if (n < 0) break
+                            zip.write(buf, 0, n); done += n
+                            if (done % (20_000_000L) < buf.size)
+                                progress((written.toFloat() / total).coerceIn(0f, 1f),
+                                    "Exporting ROM zip · ${mb(written)} / ${mb(total)}")
+                        }
+                    }
+                    zip.closeEntry()
+                }
+            }
+            progress(1f, "Exported ROM zip · ${mb(written)}")
+            ExportResult(written, digest.digest().joinToString("") { "%02x".format(it) }, parts.map { it.first })
         }
 
     private fun displayName(uri: Uri): String? = runCatching {

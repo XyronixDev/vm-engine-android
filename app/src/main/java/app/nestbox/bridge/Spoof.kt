@@ -17,7 +17,11 @@ object Spoof {
     /** Properties set before boot. */
     fun bootProps(p: SpoofProfile): List<String> {
         val out = ArrayList<String>()
-        Catalog.identity(p.device)?.let { id ->
+        // Default identity: professional VM Engine branding instead of the
+        // image's "WayDroid arm64 only Device" (user video 2026-12-25).
+        val identity = Catalog.identity(p.device)
+            ?: Catalog.Identity("VM Engine", "XyronixDev", "VM Engine", "vmengine", "vmengine")
+        identity.let { id ->
             for (part in PARTITIONS) {
                 out += "ro.product.${part}brand=${id.brand}"
                 out += "ro.product.${part}manufacturer=${id.manufacturer}"
@@ -25,6 +29,7 @@ object Spoof {
                 out += "ro.product.${part}device=${id.device}"
                 out += "ro.product.${part}name=${id.product}"
             }
+            out += "ro.product.marketname=${id.model}"
         }
         val r = Catalog.region(p.region)
         if (r.code != "Off") {
