@@ -21,7 +21,7 @@ jobs:
         working-directory: .
         run: |
           set -e
-          ZIP="vm-engine-src-v252-20261226.zip"
+          ZIP="vm-engine-src-v300-20261226.zip"
           if [ ! -f "$ZIP" ]; then
             echo "::error::$ZIP not in repo root - refusing to compile committed/stale tree"
             ls -la *.zip 2>/dev/null || true
@@ -29,7 +29,7 @@ jobs:
           fi
           echo "== FIRING PROOF: what CI actually received =="
           sha256sum "$ZIP"
-          EXPECTED_SHA="85b0fac0f27f18e472c1497755574cd75da4f6d5f8b0cb05ec84c7163824dc42"
+          EXPECTED_SHA="5058c437d67349e37999615568b840857c122bd7697ad2d4552fd2b2e5fdd168"
           ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
@@ -43,10 +43,10 @@ jobs:
           echo "build dir: $(pwd)/clean-build"
           ls clean-build
           AVM="clean-build/app/src/main/java/app/nestbox/ui/AppViewModel.kt"
-          echo "AppViewModel.kt sha256 (expected b419868cac743f1bedb373eeaa9c9cc5c486674d09e668768140ed46d076fd18):"
+          echo "AppViewModel.kt sha256 (expected 6f2e6e0d60d9c1fbe9df78ddb5e577622704512401bef5418c6f93a2773f7b48):"
           sha256sum "$AVM"
           AVM_SHA=$(sha256sum "$AVM" | cut -d' ' -f1)
-          if [ "$AVM_SHA" != "b419868cac743f1bedb373eeaa9c9cc5c486674d09e668768140ed46d076fd18" ]; then
+          if [ "$AVM_SHA" != "6f2e6e0d60d9c1fbe9df78ddb5e577622704512401bef5418c6f93a2773f7b48" ]; then
             echo "::error::AppViewModel.kt mismatch in clean-build: got $AVM_SHA - refusing to compile wrong source"
             exit 1
           fi
@@ -90,9 +90,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" VMEngine-Android13-v2.5.2-ci.apk
-          gh release delete v2.5.2 --yes --cleanup-tag || true
-          gh release create v2.5.2 VMEngine-Android13-v2.5.2-ci.apk --title "VM Engine v2.5.2 (test build)" --notes "Android 13 VM Engine test build. CI-signed; final APK is re-signed locally."
+          cp "$APK" VMEngine-Android11-v3.0.0-ci.apk
+          gh release delete v3.0.0 --yes --cleanup-tag || true
+          gh release create v3.0.0 VMEngine-Android11-v3.0.0-ci.apk --title "VM Engine v3.0.0 Android 11 (test build)" --notes "Android 11 VM Engine test build. CI-signed; final APK is re-signed locally."
   slim-core:
     # Slim failure must never block the APK or the user. The app only
     # shows the Slim card when the overlay release actually exists.
@@ -107,14 +107,14 @@ jobs:
         working-directory: .
         run: |
           set -e
-          ZIP="vm-engine-src-v252-20261226.zip"
+          ZIP="vm-engine-src-v300-20261226.zip"
           if [ ! -f "$ZIP" ]; then
             echo "::error::$ZIP not in repo root - refusing to use committed/stale tree"
             exit 1
           fi
           echo "== FIRING PROOF: slim-core source =="
           sha256sum "$ZIP"
-          EXPECTED_SHA="85b0fac0f27f18e472c1497755574cd75da4f6d5f8b0cb05ec84c7163824dc42"
+          EXPECTED_SHA="5058c437d67349e37999615568b840857c122bd7697ad2d4552fd2b2e5fdd168"
           ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
@@ -123,7 +123,7 @@ jobs:
           echo "zip sha verified: $ACTUAL_SHA"
           rm -rf clean-build
           mkdir clean-build
-          unzip -o -q "$ZIP" -d clean-build scripts/make_core_overlay.sh
+          unzip -o -q "$ZIP" -d clean-build scripts/make_core_overlay.sh scripts/make_a11_core_overlay.sh
           ls -l clean-build/scripts/make_core_overlay.sh
           sha256sum clean-build/scripts/make_core_overlay.sh
       - name: Build core Google overlay from official GAPPS image
@@ -136,4 +136,48 @@ jobs:
             echo "v1.4.0-core already published, keeping existing overlay + SHA"
           else
             gh release create v1.4.0-core /tmp/core-overlay/core-gapps-overlay.zip /tmp/core-overlay/core-gapps-overlay.zip.sha256 --title "VM Engine slim ROM Google core overlay" --notes "Core Google apps (Play Store/GMS/GSF) extracted in CI from the official Waydroid LineageOS 20 GAPPS image. Downloaded by the app next to the VANILLA slim system; SHA-256 verified."
+          fi
+
+  a11-core:
+    # Android 11 core overlay + strip proof on the real 18.1 image.
+    # Failure never blocks the APK: app falls back to Android 13 card
+    # until this release exists (overlayPublished check).
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clean-build
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack source zip into clean directory (script lives in it)
+        working-directory: .
+        run: |
+          set -e
+          ZIP="vm-engine-src-v300-20261226.zip"
+          if [ ! -f "$ZIP" ]; then
+            echo "::error::$ZIP not in repo root - refusing to use committed/stale tree"
+            exit 1
+          fi
+          sha256sum "$ZIP"
+          EXPECTED_SHA="5058c437d67349e37999615568b840857c122bd7697ad2d4552fd2b2e5fdd168"
+          ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA"
+            exit 1
+          fi
+          echo "zip sha verified: $ACTUAL_SHA"
+          rm -rf clean-build
+          mkdir clean-build
+          unzip -o -q "$ZIP" -d clean-build scripts/make_a11_core_overlay.sh
+          sha256sum clean-build/scripts/make_a11_core_overlay.sh
+      - name: Strip-proof VANILLA 18.1 image + build Google core overlay
+        run: bash scripts/make_a11_core_overlay.sh /tmp/a11-core
+      - name: Publish A11 core overlay release (once; keeps SHA stable)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v3.0.0-a11-core >/dev/null 2>&1; then
+            echo "v3.0.0-a11-core already published, keeping existing overlay + SHA"
+          else
+            gh release create v3.0.0-a11-core /tmp/a11-core/a11-core-overlay.zip /tmp/a11-core/a11-core-overlay.zip.sha256 --title "VM Engine Android 11 Google core overlay" --notes "Core Google apps (Play Store/GMS/GSF, 32-bit libs stripped) extracted in CI from official Waydroid LineageOS 18.1 GAPPS image. Strip proof on VANILLA 18.1 image inside overlay (a11-strip-proof.txt). App verifies SHA-256."
           fi
