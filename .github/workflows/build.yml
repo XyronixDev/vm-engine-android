@@ -29,7 +29,7 @@ jobs:
           fi
           echo "== FIRING PROOF: what CI actually received =="
           sha256sum "$ZIP"
-          EXPECTED_SHA="76afeb48835133a7d9bcfe8755917340a56a1d2b33880c57146309c96a15ac51"
+          EXPECTED_SHA="2f5aa0aac73775280c85731cc4a39748c3b9e59c938c1d51ef028520194504e1"
           ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
@@ -43,10 +43,10 @@ jobs:
           echo "build dir: $(pwd)/clean-build"
           ls clean-build
           AVM="clean-build/app/src/main/java/app/nestbox/ui/AppViewModel.kt"
-          echo "AppViewModel.kt sha256 (expected 6f2e6e0d60d9c1fbe9df78ddb5e577622704512401bef5418c6f93a2773f7b48):"
+          echo "AppViewModel.kt sha256 (expected 974162a295b8daa448fa759affef263396a370457d51101b93cb21e28d6674b5):"
           sha256sum "$AVM"
           AVM_SHA=$(sha256sum "$AVM" | cut -d' ' -f1)
-          if [ "$AVM_SHA" != "6f2e6e0d60d9c1fbe9df78ddb5e577622704512401bef5418c6f93a2773f7b48" ]; then
+          if [ "$AVM_SHA" != "974162a295b8daa448fa759affef263396a370457d51101b93cb21e28d6674b5" ]; then
             echo "::error::AppViewModel.kt mismatch in clean-build: got $AVM_SHA - refusing to compile wrong source"
             exit 1
           fi
@@ -90,9 +90,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" VMEngine-Android11-v3.0.3-ci.apk
-          gh release delete v3.0.3 --yes --cleanup-tag || true
-          gh release create v3.0.3 VMEngine-Android11-v3.0.3-ci.apk --title "VM Engine v3.0.3 Android 11 (test build)" --notes "Android 11 VM Engine test build. CI-signed; final APK is re-signed locally."
+          cp "$APK" VMEngine-Android13-v3.1.0-ci.apk
+          gh release delete v3.1.0 --yes --cleanup-tag || true
+          gh release create v3.1.0 VMEngine-Android13-v3.1.0-ci.apk --title "VM Engine v3.1.0 Android 13 (test build)" --notes "Android 13 slim VM Engine test build (A11 boot fail proven, default wapas A13). CI-signed; final APK is re-signed locally."
   slim-core:
     # Slim failure must never block the APK or the user. The app only
     # shows the Slim card when the overlay release actually exists.
@@ -114,7 +114,7 @@ jobs:
           fi
           echo "== FIRING PROOF: slim-core source =="
           sha256sum "$ZIP"
-          EXPECTED_SHA="76afeb48835133a7d9bcfe8755917340a56a1d2b33880c57146309c96a15ac51"
+          EXPECTED_SHA="2f5aa0aac73775280c85731cc4a39748c3b9e59c938c1d51ef028520194504e1"
           ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
@@ -159,7 +159,7 @@ jobs:
             exit 1
           fi
           sha256sum "$ZIP"
-          EXPECTED_SHA="76afeb48835133a7d9bcfe8755917340a56a1d2b33880c57146309c96a15ac51"
+          EXPECTED_SHA="2f5aa0aac73775280c85731cc4a39748c3b9e59c938c1d51ef028520194504e1"
           ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA"
