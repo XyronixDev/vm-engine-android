@@ -21,7 +21,7 @@ jobs:
         working-directory: .
         run: |
           set -e
-          ZIP="vm-engine-src-v331-20261227.zip"
+          ZIP="vm-engine-src-v340-20261227.zip"
           if [ ! -f "$ZIP" ]; then
             echo "::error::$ZIP not in repo root - refusing to compile committed/stale tree"
             ls -la *.zip 2>/dev/null || true
@@ -29,7 +29,7 @@ jobs:
           fi
           echo "== FIRING PROOF: what CI actually received =="
           sha256sum "$ZIP"
-          EXPECTED_SHA="4f6c898c5a4518726dfbb975d5e8cbfa88ae7d30b22ecafe641411cacffbacc5"
+          EXPECTED_SHA="3a0d2927a04f36bc7e60df2f1ccdb5547c68f7502cc2fbec1c252bb4ea092597"
           ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
@@ -90,9 +90,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" VMEngine-Android13-v3.3.1-ci.apk
-          gh release delete v3.3.1 --yes --cleanup-tag || true
-          gh release create v3.3.1 VMEngine-Android13-v3.3.1-ci.apk --title "VM Engine v3.3.1 Android 13 (test build)" --notes "Android 13 slim VM Engine test build (9:16 display + Recents Home Back nav bar). CI-signed; final APK is re-signed locally."
+          cp "$APK" VMEngine-Android13-v3.4.0-ci.apk
+          gh release delete v3.4.0 --yes --cleanup-tag || true
+          gh release create v3.4.0 VMEngine-Android13-v3.4.0-ci.apk --title "VM Engine v3.4.0 Android 13 (test build)" --notes "Android 13 slim VM Engine test build (animation off + OpenGL renderer dialog fix, 9:16, Recents Home Back nav). CI-signed; final APK is re-signed locally."
   slim-core:
     # Slim failure must never block the APK or the user. The app only
     # shows the Slim card when the overlay release actually exists.
@@ -107,14 +107,14 @@ jobs:
         working-directory: .
         run: |
           set -e
-          ZIP="vm-engine-src-v331-20261227.zip"
+          ZIP="vm-engine-src-v340-20261227.zip"
           if [ ! -f "$ZIP" ]; then
             echo "::error::$ZIP not in repo root - refusing to use committed/stale tree"
             exit 1
           fi
           echo "== FIRING PROOF: slim-core source =="
           sha256sum "$ZIP"
-          EXPECTED_SHA="4f6c898c5a4518726dfbb975d5e8cbfa88ae7d30b22ecafe641411cacffbacc5"
+          EXPECTED_SHA="3a0d2927a04f36bc7e60df2f1ccdb5547c68f7502cc2fbec1c252bb4ea092597"
           ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA - refusing to compile wrong source"
@@ -153,13 +153,13 @@ jobs:
         working-directory: .
         run: |
           set -e
-          ZIP="vm-engine-src-v331-20261227.zip"
+          ZIP="vm-engine-src-v340-20261227.zip"
           if [ ! -f "$ZIP" ]; then
             echo "::error::$ZIP not in repo root - refusing to use committed/stale tree"
             exit 1
           fi
           sha256sum "$ZIP"
-          EXPECTED_SHA="4f6c898c5a4518726dfbb975d5e8cbfa88ae7d30b22ecafe641411cacffbacc5"
+          EXPECTED_SHA="3a0d2927a04f36bc7e60df2f1ccdb5547c68f7502cc2fbec1c252bb4ea092597"
           ACTUAL_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::uploaded zip mismatch: expected $EXPECTED_SHA got $ACTUAL_SHA"
